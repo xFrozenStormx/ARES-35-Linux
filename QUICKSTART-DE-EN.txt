@@ -1,0 +1,76 @@
+================================================================================
+ARES-35 Linux Installer – Kurzanleitung (DE)
+================================================================================
+
+Empfohlener Start (Grafische Oberfläche):
+  python3 ares35-setup-gui.py
+  (oder: python3 ares35-linux.py setup-gui)
+
+Kurz beachten:
+- Kurzer Spielpfad (<= 45 Zeichen): z. B. ~/ARES35-Online
+  (Firefalls Audio-Loader mag keine langen Pfade).
+- Deine persönliche ARES35-Launcher.ps1 vom Host auswählen – niemals weitergeben!
+- Kein Lutris nötig: Wine-Proton (Kron4ek) Latest (32-Bit) und DXVK v2.6.2
+  werden automatisch installiert.
+- Voraussetzungen: Python 3, winetricks und 32-Bit-Vulkan-Treiber
+  (AMD: RADV i686/lib32, NVIDIA: 32-Bit-Libs).
+- Account schon vorhanden? Den Bereich "Invite-Code einlösen" einfach
+  zugeklappt lassen.
+- Sprache: Oben rechts zwischen DE/EN umschaltbar (weitere Sprachen einfach als
+  locales/<code>.json möglich).
+
+Was die Buttons machen:
+- Installieren / Aktualisieren:
+  Kompletter Durchlauf – Download/Verify, Wine-Proton (Kron4ek)-Runner,
+  32-Bit-Prefix (server.cer + winetricks), Hardware-Konfiguration, DXVK v2.6.2,
+  Shim-Fix & Desktop-Verknüpfung.
+- Hardware & DXVK anwenden:
+  Erkennt GPU(s)/32-Bit-Vulkan neu, aktualisiert ares35-local.json + dxvk.conf
+  (inkl. DXVK-HUD-Option) und installiert DXVK v2.6.2 – ohne das Spiel neu zu laden.
+- Runner jetzt installieren / aktualisieren:
+  Lädt das neueste Wine-Proton (Kron4ek) Latest-Release manuell herunter bzw.
+  aktualisiert es.
+- Verknüpfung erstellen:
+  Erstellt Desktop- & Anwendungsmenü-Verknüpfung für den direkten Start.
+- Mod-Manager:
+  Öffnet den nativen Linux-Mod-Manager (ohne Wine/.NET).
+- ARES-35 starten:
+  Startet den originalen ARES-35 Launcher (--gui) zum Spielen.
+
+
+================================================================================
+ARES-35 Linux Installer – Quick Guide (EN)
+================================================================================
+
+Recommended Start (Graphical Setup Assistant):
+  python3 ares35-setup-gui.py
+  (or: python3 ares35-linux.py setup-gui)
+
+Keep in mind:
+- Short game path (<= 45 chars): e.g. ~/ARES35-Online
+  (Firefall's audio loader dislikes long paths).
+- Select your personal ARES35-Launcher.ps1 from the host – never share it!
+- No Lutris required: Wine-Proton (Kron4ek) Latest (32-bit) and DXVK v2.6.2
+  are installed automatically.
+- Prerequisites: Python 3, winetricks, and 32-bit Vulkan drivers
+  (AMD: 32-bit RADV, NVIDIA: 32-bit libs).
+- Already have an account? Just leave the "Redeem invite code" section collapsed.
+- Language: Switch DE/EN in the top-right corner (community translations can be
+  added via locales/<code>.json).
+
+What each button does:
+- Install / Update:
+  Full setup – downloads/verifies game files, installs Wine-Proton (Kron4ek),
+  creates the 32-bit prefix (server.cer + winetricks), configures hardware,
+  installs DXVK v2.6.2, disables the local shim & creates shortcuts.
+- Apply Hardware & DXVK:
+  Re-detects GPU(s)/32-bit Vulkan, updates ares35-local.json + dxvk.conf
+  (incl. DXVK HUD toggle) and installs DXVK v2.6.2 – without re-downloading.
+- Install / Update Runner Now:
+  Manually downloads/updates to the latest Wine-Proton (Kron4ek) Latest release.
+- Create Shortcut:
+  Creates Desktop & Application Menu shortcuts for 1-click launching.
+- Mod Manager:
+  Opens the native Linux Mod Manager (no Wine/.NET needed).
+- Launch ARES-35:
+  Opens the original ARES-35 Launcher (--gui) to play.

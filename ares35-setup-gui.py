@@ -1,0 +1,1684 @@
+#!/usr/bin/env python3
+"""
+DE: ARES-35 Linux – Grafischer Setup- & Verwaltungs-Assistent (GTK 4 mit Tkinter-Fallback).
+    Bietet native KDE-Plasma-/GNOME-Datei- und Ordnerdialoge (über XDG-Desktop-Portal
+    bzw. kdialog/zenity), Auswahl von Spielordner & ARES35-Launcher.ps1, Login & Invite-Code,
+    Runner-Auswahl inkl. automatischer Installation von 'Wine-Proton (Kron4ek) Latest'
+    (Lutris-unabhängig), Live-Hardware-Erkennung (GPU / 32-Bit-Vulkan), automatische
+    DXVK-v2.6.2-Installation, Desktop-Verknüpfung (.desktop), Live-Fortschritt & Log
+    sowie ein erweiterbares Lokalisierungs-System (DE/EN + optionale locales/*.json).
+
+EN: ARES-35 Linux - Graphical Setup & Management Assistant (GTK 4 with Tkinter fallback).
+    Provides native KDE Plasma / GNOME file and folder dialogs (via XDG Desktop Portal
+    or kdialog/zenity), game directory & ARES35-Launcher.ps1 selection, login & invite
+    redemption, Wine runner selection with automatic 'Wine-Proton (Kron4ek) Latest'
+    installation (Lutris-independent), live hardware detection (GPU / 32-bit Vulkan),
+    automatic DXVK v2.6.2 installation, desktop shortcut (.desktop) creation, live
+    progress & log output, and an extensible localization system (DE/EN + locales/*.json).
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+from typing import Callable, Dict, List, Optional, Tuple
+
+
+# ---------------------------------------------------------------------------
+# DE: Erweiterbares Lokalisierungs-System (DE/EN eingebaut + locales/*.json)
+# EN: Extensible localization system (built-in DE/EN + external locales/*.json)
+# ---------------------------------------------------------------------------
+
+BUILTIN_LOCALES: Dict[str, Dict[str, str]] = {
+    "de": {
+        "_name": "Deutsch",
+        "app_title": "ARES-35 Linux – Setup & Verwaltung",
+        "app_subtitle": "Installation, 32-Bit-Wine-Runner, Hardware-Erkennung & DXVK v2.6.2",
+        "lang_label": "Sprache:",
+        "sec_paths": "1. Ordner & Launcher-Paket",
+        "game_dir_label": "Spielordner (~12 GB):",
+        "launcher_ps1_label": "ARES35-Launcher.ps1:",
+        "browse_btn": "Durchsuchen…",
+        "path_len_ok": "Pfadlänge OK ({n} Zeichen).",
+        "path_len_warn": "Achtung: Pfad ist {n} Zeichen lang (> 45). Firefalls Audio-Loader mag kurze Pfade wie ~/ARES35-Online.",
+        "ps1_missing": "Noch nicht ausgewählt – wähle deine persönliche ARES35-Launcher.ps1 vom Host.",
+        "sec_account": "2. ARES-35 Account (für Download / Update)",
+        "email_label": "E-Mail / Login:",
+        "password_label": "Passwort:",
+        "password_hint": "Wird niemals gespeichert",
+        "invite_expander": "Noch kein Account? Invite-Code direkt einlösen",
+        "invite_code_label": "Invite-Code (A35-…):",
+        "invite_pw2_label": "Passwort bestätigen:",
+        "invite_btn": "Invite-Code einlösen",
+        "sec_runner": "3. Wine-Runner (32-Bit-fähig)",
+        "runner_label": "Wine-Runner:",
+        "runner_auto_opt": "Automatisch: Wine-Proton (Kron4ek) Latest (bei Bedarf herunterladen)",
+        "runner_auto_chk": "Empfohlenen Runner 'Wine-Proton (Kron4ek) Latest' automatisch installieren, falls fehlend",
+        "runner_install_btn": "Runner jetzt installieren / aktualisieren",
+        "runner_refresh_btn": "Neu scannen",
+        "runner_target_info": "Installationsziel für automatischen Runner: {path}",
+        "sec_hardware": "4. Grafik, Hardware & DXVK v2.6.2",
+        "hw_refresh_btn": "Hardware neu prüfen",
+        "hw_gpus_label": "Erkannte GPU(s):",
+        "hw_vulkan_label": "Vulkan 32-Bit:",
+        "hw_dxvk_label": "DXVK im Prefix:",
+        "hw_none": "Keine erkannt",
+        "hw_dxvk_yes": "Installiert (32-Bit d3d9.dll gefunden)",
+        "hw_dxvk_no": "Noch nicht im Prefix installiert",
+        "mode_label": "Grafik-Modus:",
+        "mode_auto": "Automatisch (DXVK wenn 32-Bit-Vulkan vorhanden)",
+        "mode_dxvk": "DXVK (60 FPS, empfohlen)",
+        "mode_wined3d": "WineD3D (OpenGL-Fallback)",
+        "auto_dxvk_chk": "DXVK v2.6.2 nach Hardware-Konfiguration automatisch installieren & Gatefix-Shim deaktivieren",
+        "hud_chk": "DXVK-HUD aktivieren (FPS-, GPU- & Auslastungsanzeige oben links)",
+        "sec_shortcuts": "5. Desktop-Verknüpfung & Menü-Eintrag",
+        "shortcut_desktop_chk": "Verknüpfung auf dem Desktop (ARES-35.desktop) erstellen",
+        "shortcut_menu_chk": "Eintrag im Anwendungsmenü (Spiele) erstellen",
+        "btn_install": "Installieren / Aktualisieren",
+        "btn_apply_hw": "Hardware & DXVK anwenden",
+        "btn_create_shortcut": "Verknüpfung erstellen",
+        "btn_mods": "Mod-Manager",
+        "btn_play": "ARES-35 starten",
+        "log_expander": "Protokoll / Live-Ausgabe",
+        "status_ready": "Bereit.",
+        "status_running": "Arbeite: {step}…",
+        "status_done": "Fertig: {step}",
+        "status_error": "Fehler: {err}",
+        "err_need_ps1": "Bitte wähle zuerst deine ARES35-Launcher.ps1 aus.",
+        "err_need_creds": "Bitte gib E-Mail und Passwort für Download/Update ein.",
+        "err_need_invite": "Bitte Invite-Code, E-Mail und zweimal dasselbe Passwort angeben.",
+        "err_pw_mismatch": "Die beiden Passwörter stimmen nicht überein.",
+        "step_install_all": "Vollständige Installation / Update",
+        "step_hw_only": "Hardware-Konfiguration & DXVK",
+        "step_runner": "Runner-Installation (Wine-Proton Kron4ek)",
+        "step_invite": "Invite-Code einlösen",
+        "step_shortcut": "Desktop-Verknüpfung erstellen",
+        "shortcut_created": "Verknüpfung erstellt: {paths}",
+        "shortcut_none_selected": "Keine Verknüpfungs-Option ausgewählt.",
+        "dialog_choose_dir": "ARES-35 Spielordner auswählen",
+        "dialog_choose_ps1": "ARES35-Launcher.ps1 auswählen",
+        "update_check_btn": "Updates prüfen",
+        "update_checking": "Prüfe auf Skript-Updates…",
+        "update_uptodate": "ARES-35 Linux ist aktuell (v{ver}).",
+        "update_available_banner": "Update verfügbar: v{latest} (installiert: v{current})",
+        "update_now_btn": "Jetzt aktualisieren (1-Klick)",
+        "update_restart_btn": "Neu starten",
+        "update_done_banner": "Auf v{ver} aktualisiert! Neustart zum Übernehmen klicken.",
+        "step_self_update": "1-Klick-Skript-Update (GitHub)",
+    },
+    "en": {
+        "_name": "English",
+        "app_title": "ARES-35 Linux – Setup & Management",
+        "app_subtitle": "Installation, 32-bit Wine Runner, Hardware Detection & DXVK v2.6.2",
+        "lang_label": "Language:",
+        "sec_paths": "1. Folder & Launcher Package",
+        "game_dir_label": "Game Folder (~12 GB):",
+        "launcher_ps1_label": "ARES35-Launcher.ps1:",
+        "browse_btn": "Browse…",
+        "path_len_ok": "Path length OK ({n} chars).",
+        "path_len_warn": "Warning: Path is {n} chars (> 45). Firefall's audio loader prefers short paths like ~/ARES35-Online.",
+        "ps1_missing": "Not selected yet – choose your personal ARES35-Launcher.ps1 from the host.",
+        "sec_account": "2. ARES-35 Account (for Download / Update)",
+        "email_label": "Email / Login:",
+        "password_label": "Password:",
+        "password_hint": "Never stored on disk",
+        "invite_expander": "No account yet? Redeem invite code directly",
+        "invite_code_label": "Invite Code (A35-…):",
+        "invite_pw2_label": "Confirm Password:",
+        "invite_btn": "Redeem Invite Code",
+        "sec_runner": "3. Wine Runner (32-bit capable)",
+        "runner_label": "Wine Runner:",
+        "runner_auto_opt": "Automatic: Wine-Proton (Kron4ek) Latest (download if needed)",
+        "runner_auto_chk": "Automatically install recommended 'Wine-Proton (Kron4ek) Latest' if missing",
+        "runner_install_btn": "Install / Update Runner Now",
+        "runner_refresh_btn": "Rescan",
+        "runner_target_info": "Install target for automatic runner: {path}",
+        "sec_hardware": "4. Graphics, Hardware & DXVK v2.6.2",
+        "hw_refresh_btn": "Re-detect Hardware",
+        "hw_gpus_label": "Detected GPU(s):",
+        "hw_vulkan_label": "Vulkan 32-bit:",
+        "hw_dxvk_label": "DXVK in Prefix:",
+        "hw_none": "None detected",
+        "hw_dxvk_yes": "Installed (32-bit d3d9.dll found)",
+        "hw_dxvk_no": "Not yet installed in prefix",
+        "mode_label": "Graphics Mode:",
+        "mode_auto": "Automatic (DXVK when 32-bit Vulkan is available)",
+        "mode_dxvk": "DXVK (60 FPS, recommended)",
+        "mode_wined3d": "WineD3D (OpenGL fallback)",
+        "auto_dxvk_chk": "Automatically install DXVK v2.6.2 after hardware config & disable gatefix shim",
+        "hud_chk": "Enable DXVK HUD (FPS, GPU & load overlay in top-left corner)",
+        "sec_shortcuts": "5. Desktop Shortcut & App Menu",
+        "shortcut_desktop_chk": "Create Desktop shortcut (ARES-35.desktop)",
+        "shortcut_menu_chk": "Create Application Menu entry (Games)",
+        "btn_install": "Install / Update",
+        "btn_apply_hw": "Apply Hardware & DXVK",
+        "btn_create_shortcut": "Create Shortcut",
+        "btn_mods": "Mod Manager",
+        "btn_play": "Launch ARES-35",
+        "log_expander": "Log / Live Output",
+        "status_ready": "Ready.",
+        "status_running": "Working: {step}…",
+        "status_done": "Done: {step}",
+        "status_error": "Error: {err}",
+        "err_need_ps1": "Please select your ARES35-Launcher.ps1 first.",
+        "err_need_creds": "Please enter email and password for download/update.",
+        "err_need_invite": "Please enter invite code, email, and matching passwords.",
+        "err_pw_mismatch": "The two passwords do not match.",
+        "step_install_all": "Full Install / Update",
+        "step_hw_only": "Hardware Configuration & DXVK",
+        "step_runner": "Runner Installation (Wine-Proton Kron4ek)",
+        "step_invite": "Redeem Invite Code",
+        "step_shortcut": "Create Desktop Shortcut",
+        "shortcut_created": "Shortcut created: {paths}",
+        "shortcut_none_selected": "No shortcut option selected.",
+        "dialog_choose_dir": "Select ARES-35 Game Directory",
+        "dialog_choose_ps1": "Select ARES35-Launcher.ps1",
+        "update_check_btn": "Check Updates",
+        "update_checking": "Checking for script updates…",
+        "update_uptodate": "ARES-35 Linux is up to date (v{ver}).",
+        "update_available_banner": "Update available: v{latest} (installed: v{current})",
+        "update_now_btn": "Update Now (1-Click)",
+        "update_restart_btn": "Restart GUI",
+        "update_done_banner": "Updated to v{ver}! Click Restart to apply.",
+        "step_self_update": "1-Click Script Update (GitHub)",
+    },
+}
+
+
+class I18n:
+    """
+    DE: Verwaltet eingebaute Sprachen (DE/EN) und lädt automatisch weitere
+        Übersetzungen aus <skript-ordner>/locales/<code >.json nach.
+    EN: Manages built-in languages (DE/EN) and automatically loads additional
+        community translations from <script-dir>/locales/<code>.json.
+    """
+
+    def __init__(self, initial_lang: Optional[str] = None) -> None:
+        self.locales: Dict[str, Dict[str, str]] = {
+            code: dict(strings) for code, strings in BUILTIN_LOCALES.items()
+        }
+        self._load_external_locales()
+        self.lang = self._detect_initial_lang(initial_lang)
+
+    def _load_external_locales(self) -> None:
+        locales_dir = pathlib.Path(__file__).resolve().parent / "locales"
+        if not locales_dir.is_dir():
+            return
+        for jf in sorted(locales_dir.glob("*.json")):
+            code = jf.stem.lower()
+            try:
+                raw = json.loads(jf.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    continue
+                merged = dict(BUILTIN_LOCALES["en"])
+                for k, v in raw.items():
+                    if isinstance(k, str) and isinstance(v, str):
+                        merged[k] = v
+                merged.setdefault("_name", code.upper())
+                self.locales[code] = merged
+            except Exception:
+                continue
+
+    def _detect_initial_lang(self, explicit: Optional[str]) -> str:
+        if explicit and explicit.lower() in self.locales:
+            return explicit.lower()
+        for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+            val = os.environ.get(env_key, "").strip().lower()
+            if val:
+                short = val.split(".", 1)[0].split("_", 1)[0]
+                if short in self.locales:
+                    return short
+        return "en"
+
+    def available_languages(self) -> List[Tuple[str, str]]:
+        return [(code, data.get("_name", code.upper())) for code, data in self.locales.items()]
+
+    def set_language(self, code: str) -> None:
+        if code in self.locales:
+            self.lang = code
+
+    def t(self, key: str, **kwargs: object) -> str:
+        table = self.locales.get(self.lang) or self.locales["en"]
+        text = table.get(key) or self.locales["en"].get(key) or key
+        if kwargs:
+            try:
+                return text.format(**kwargs)
+            except Exception:
+                return text
+        return text
+
+
+# ---------------------------------------------------------------------------
+# DE: Hilfsfunktionen zum Laden der Geschwister-Skripte & Desktop-Verknüpfung
+# EN: Helpers for loading sibling scripts & creating .desktop shortcuts
+# ---------------------------------------------------------------------------
+
+def _load_sibling_module(filename: str, module_name: str):
+    path = pathlib.Path(__file__).resolve().parent / filename
+    if not path.is_file():
+        raise FileNotFoundError(f"Required file not found: {path}")
+    spec = importlib.util.spec_from_file_location(module_name, str(path))
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Modul konnte nicht geladen werden: {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _get_desktop_dir() -> pathlib.Path:
+    """
+    DE: Ermittelt den Desktop-Ordner über xdg-user-dir (z. B. ~/Schreibtisch oder ~/Desktop).
+    EN: Resolve the user's Desktop folder via xdg-user-dir (e.g. ~/Desktop or ~/Schreibtisch).
+    """
+    xdg = shutil.which("xdg-user-dir")
+    if xdg:
+        try:
+            proc = subprocess.run([xdg, "DESKTOP"], capture_output=True, text=True, timeout=3)
+            if proc.returncode == 0 and proc.stdout.strip():
+                p = pathlib.Path(proc.stdout.strip()).expanduser()
+                if p.is_dir():
+                    return p
+        except Exception:
+            pass
+    home = pathlib.Path.home()
+    for cand in (home / "Desktop", home / "Schreibtisch"):
+        if cand.is_dir():
+            return cand
+    return home / "Desktop"
+
+
+def create_desktop_shortcuts(
+    install_dir: pathlib.Path,
+    create_desktop: bool = True,
+    create_menu: bool = True,
+    ps1_path: Optional[pathlib.Path] = None,
+) -> List[pathlib.Path]:
+    """
+    DE: Erstellt .desktop-Verknüpfungen auf dem Desktop und/oder im Anwendungsmenü,
+        die direkt den originalen ARES-35 WebView-Launcher ('gui') starten.
+    EN: Create .desktop shortcuts on the Desktop and/or in the Application Menu
+        that directly launch the original ARES-35 WebView Launcher ('gui').
+    """
+    launcher_py = (pathlib.Path(__file__).resolve().parent / "ares35-linux.py").resolve()
+    exec_parts = [
+        "python3",
+        shlex.quote(str(launcher_py)),
+        "gui",
+        "--dir",
+        shlex.quote(str(install_dir)),
+    ]
+    if ps1_path is not None and ps1_path.is_file():
+        exec_parts.extend(["--launcher", shlex.quote(str(ps1_path.resolve()))])
+    exec_cmd = " ".join(exec_parts)
+    entry = "\n".join(
+        [
+            "#!/usr/bin/env xdg-open",
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=ARES-35 (Firefall)",
+            "Comment=Launch ARES-35 (Firefall) on Linux",
+            f"Exec={exec_cmd}",
+            f"Path={install_dir}",
+            "Icon=applications-games",
+            "Terminal=false",
+            "Categories=Game;",
+            "",
+        ]
+    )
+    created: List[pathlib.Path] = []
+    if create_desktop:
+        desk = _get_desktop_dir()
+        desk.mkdir(parents=True, exist_ok=True)
+        target = desk / "ARES-35.desktop"
+        target.write_text(entry, encoding="utf-8")
+        os.chmod(target, 0o755)
+        created.append(target)
+    if create_menu:
+        apps = pathlib.Path.home() / ".local/share/applications"
+        apps.mkdir(parents=True, exist_ok=True)
+        target = apps / "ares35-linux.desktop"
+        target.write_text(entry, encoding="utf-8")
+        os.chmod(target, 0o755)
+        created.append(target)
+    return created
+
+
+class _LineCallbackWriter(io.TextIOBase):
+    """
+    DE: Leitet stdout/stderr zeilenweise (inkl. \\r-Fortschritt) an ein GUI-Log-Callback weiter.
+    EN: Forward stdout/stderr line-by-line (including \\r progress) to a GUI log callback.
+    """
+
+    def __init__(self, emit: Callable[[str], None]) -> None:
+        self._emit = emit
+        self._buf = ""
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        self._buf += s.replace("\r", "\n")
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            stripped = line.rstrip()
+            if stripped:
+                self._emit(stripped)
+        return len(s)
+
+    def flush(self) -> None:
+        if self._buf.strip():
+            self._emit(self._buf.strip())
+            self._buf = ""
+
+
+# ---------------------------------------------------------------------------
+# DE: Gemeinsamer Controller für Installation, Hardware/DXVK, Runner & Actions
+# EN: Shared controller for installation, hardware/DXVK, runner & quick actions
+# ---------------------------------------------------------------------------
+
+class SetupController:
+    def __init__(self) -> None:
+        self.launcher_mod = _load_sibling_module("ares35-linux.py", "ares35_linux")
+        self.hw_mod = _load_sibling_module("ares35-configure-hardware.py", "ares35_configure_hardware")
+
+    def default_game_dir(self, explicit_dir: Optional[str] = None) -> pathlib.Path:
+        if explicit_dir:
+            return pathlib.Path(explicit_dir).expanduser().resolve()
+        resolved = self.hw_mod._resolve_install_dir(None)
+        if self.hw_mod._looks_like_game_dir(resolved):
+            return resolved
+        return (pathlib.Path.home() / "ARES35-Online").resolve()
+
+    def load_existing_config(self, install_dir: pathlib.Path) -> Dict[str, object]:
+        return self.launcher_mod.load_local_settings(install_dir)
+
+    def detect_initial_ps1(self, install_dir: pathlib.Path, existing_cfg: Dict[str, object]) -> str:
+        if isinstance(existing_cfg.get("launcher"), str) and existing_cfg["launcher"]:
+            p = pathlib.Path(str(existing_cfg["launcher"]))
+            if p.is_file():
+                return str(p)
+        try:
+            found = self.launcher_mod.find_ps1_launcher(None)
+            return str(found)
+        except Exception:
+            return ""
+
+    def list_runners(self) -> List[Tuple[str, pathlib.Path, str]]:
+        return self.launcher_mod.detect_runners()
+
+    def default_runner_install_target(self) -> pathlib.Path:
+        return self.launcher_mod.default_kron4ek_runner_dir()
+
+    def inspect_hardware(self, install_dir: pathlib.Path, prefix_dir: Optional[pathlib.Path] = None) -> Dict[str, object]:
+        gpus = self.hw_mod.detect_gpus()
+        icds = self.hw_mod.detect_vulkan_icds()
+        target_gpu, is_hybrid = self.hw_mod.select_target_gpu(gpus, forced_gpu="auto")
+        icd = self.hw_mod.select_32bit_icd(icds, target_gpu)
+        p_dir = prefix_dir or (install_dir / ".wine32-prefix")
+        dxvk_present = self.hw_mod._detect_dxvk_in_prefix(p_dir)
+        return {
+            "gpus": gpus,
+            "target_gpu": target_gpu,
+            "is_hybrid": is_hybrid,
+            "icd": icd,
+            "dxvk_present": dxvk_present,
+            "prefix_dir": p_dir,
+        }
+
+    def _run_captured(self, emit_log: Callable[[str], None], fn: Callable[[], object]) -> object:
+        writer = _LineCallbackWriter(emit_log)
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout = writer  # type: ignore[assignment]
+        sys.stderr = writer  # type: ignore[assignment]
+        try:
+            return fn()
+        finally:
+            writer.flush()
+            sys.stdout = old_out
+            sys.stderr = old_err
+
+    def apply_hardware_and_dxvk(
+        self,
+        install_dir: pathlib.Path,
+        ps1_path: Optional[pathlib.Path],
+        runner_path: Optional[pathlib.Path],
+        mode: str,
+        auto_dxvk: bool,
+        hud: bool,
+        emit_log: Callable[[str], None],
+    ) -> str:
+        def _work() -> str:
+            existing = self.load_existing_config(install_dir)
+            prefix_dir = (
+                pathlib.Path(str(existing["prefix"]))
+                if isinstance(existing.get("prefix"), str) and existing["prefix"]
+                else (install_dir / ".wine32-prefix")
+            )
+            gpus = self.hw_mod.detect_gpus()
+            icds = self.hw_mod.detect_vulkan_icds()
+            target_gpu, is_hybrid = self.hw_mod.select_target_gpu(gpus, forced_gpu="auto")
+            icd = self.hw_mod.select_32bit_icd(icds, target_gpu)
+            dxvk_present = self.hw_mod._detect_dxvk_in_prefix(prefix_dir)
+
+            if mode == "auto":
+                effective_mode = "dxvk" if (dxvk_present or icd is not None) else "wined3d"
+            else:
+                effective_mode = mode
+
+            hw_env, notes = self.hw_mod.build_hardware_env(
+                install_dir=install_dir,
+                target_gpu=target_gpu,
+                is_hybrid=is_hybrid,
+                icd=icd,
+                mode=effective_mode,
+                all_gpus=gpus,
+            )
+            eff_launcher = ps1_path
+            if eff_launcher is None and isinstance(existing.get("launcher"), str) and existing["launcher"]:
+                eff_launcher = pathlib.Path(str(existing["launcher"]))
+            eff_runner = runner_path
+            if eff_runner is None and isinstance(existing.get("runner"), str) and existing["runner"]:
+                eff_runner = pathlib.Path(str(existing["runner"]))
+
+            new_cfg = self.hw_mod.merge_local_json(
+                existing=existing,
+                launcher_path=eff_launcher,
+                prefix_dir=prefix_dir,
+                runner_path=eff_runner,
+                hw_env=hw_env,
+                hud=True if hud else False,
+            )
+            cfg_path = install_dir / "ares35-local.json"
+            self.hw_mod._write_json_atomic(cfg_path, new_cfg)
+            print(f"Hardware configuration saved -> {cfg_path} (mode: {effective_mode.upper()})")
+            for note in notes:
+                print(f"  * {note}")
+
+            if effective_mode == "dxvk":
+                target_conf = install_dir / "dxvk.conf"
+                source_conf = pathlib.Path(__file__).resolve().parent / "dxvk.conf"
+                if not target_conf.is_file() and source_conf.is_file():
+                    shutil.copy2(source_conf, target_conf)
+                    print(f"Copied dxvk.conf -> {target_conf}")
+                if auto_dxvk:
+                    self.launcher_mod.install_dxvk(install_dir, prefix_dir)
+                else:
+                    self.launcher_mod._disable_d3d9_shim_if_dxvk(install_dir, prefix_dir)
+            return effective_mode
+
+        return str(self._run_captured(emit_log, _work))
+
+    def install_runner_only(self, force: bool, emit_log: Callable[[str], None]) -> pathlib.Path:
+        return self._run_captured(
+            emit_log, lambda: self.launcher_mod.install_kron4ek_wine_proton(force=force)
+        )  # type: ignore[return-value]
+
+    def redeem_invite(
+        self,
+        ps1_path: pathlib.Path,
+        code: str,
+        email: str,
+        password: str,
+        emit_log: Callable[[str], None],
+    ) -> Tuple[bool, str]:
+        def _work() -> Tuple[bool, str]:
+            cfg = self.launcher_mod.parse_ps1_config(ps1_path)
+            if not self.launcher_mod.check_invite_offered(cfg):
+                return False, "Server is not currently accepting invite codes (or is unreachable)."
+            return self.launcher_mod.redeem_invite(cfg, code, email, password)
+
+        return self._run_captured(emit_log, _work)  # type: ignore[return-value]
+
+    def run_full_install(
+        self,
+        install_dir: pathlib.Path,
+        ps1_path: pathlib.Path,
+        email: str,
+        password: str,
+        explicit_runner: Optional[str],
+        auto_runner: bool,
+        mode: str,
+        auto_dxvk: bool,
+        hud: bool,
+        create_desktop: bool,
+        create_menu: bool,
+        emit_log: Callable[[str], None],
+        emit_progress: Callable[[float, str], None],
+    ) -> None:
+        def _work() -> None:
+            emit_progress(0.05, "Reading ARES35-Launcher.ps1 & signing in...")
+            cfg = self.launcher_mod.parse_ps1_config(ps1_path)
+            auth = self.launcher_mod.new_auth(cfg, email, password)
+
+            emit_progress(0.15, "Downloading / verifying game files (~11 GB)...")
+            self.launcher_mod.install_or_update(cfg, install_dir, auth)
+
+            emit_progress(0.65, "Checking / installing 32-bit Wine runner...")
+            r_path, r_kind = self.launcher_mod.ensure_recommended_runner(
+                explicit_runner or None, auto_install=auto_runner
+            )
+            prefix_dir = install_dir / (".wine32-prefix" if r_kind == "wine" else ".proton-prefix")
+
+            emit_progress(0.75, "Setting up 32-bit Wine prefix, certificate & winetricks...")
+            self.launcher_mod.setup_prefix(install_dir, prefix_dir, r_path, r_kind)
+
+            emit_progress(0.88, "Configuring hardware & installing DXVK v2.6.2...")
+            self.apply_hardware_and_dxvk(
+                install_dir=install_dir,
+                ps1_path=ps1_path,
+                runner_path=r_path,
+                mode=mode,
+                auto_dxvk=auto_dxvk,
+                hud=hud,
+                emit_log=emit_log,
+            )
+            if email:
+                self.launcher_mod.persist_last_login(install_dir, email)
+
+            if create_desktop or create_menu:
+                emit_progress(0.96, "Creating desktop shortcut...")
+                paths = create_desktop_shortcuts(
+                    install_dir,
+                    create_desktop=create_desktop,
+                    create_menu=create_menu,
+                    ps1_path=ps1_path,
+                )
+                for p in paths:
+                    print(f"Shortcut created -> {p}")
+
+            emit_progress(1.0, "Installation complete!")
+
+        self._run_captured(emit_log, _work)
+
+    def launch_mod_manager(self, install_dir: pathlib.Path) -> None:
+        launcher_py = pathlib.Path(__file__).resolve().parent / "ares35-linux.py"
+        subprocess.Popen([sys.executable, str(launcher_py), "mods", "--dir", str(install_dir), "--gui"])
+
+    def launch_game(self, install_dir: pathlib.Path, ps1_path: Optional[pathlib.Path] = None) -> None:
+        """
+        DE: Startet den originalen ARES-35 WebView-Launcher ('gui'), damit Login/Updates/Play
+            über den Launcher laufen und nicht direkt über kdialog ins Spiel gesprungen wird.
+        EN: Launch the original ARES-35 WebView Launcher ('gui') so login/updates/play go
+            through the launcher instead of jumping straight into the game via kdialog.
+        """
+        launcher_py = pathlib.Path(__file__).resolve().parent / "ares35-linux.py"
+        cmd = [sys.executable, str(launcher_py), "gui", "--dir", str(install_dir)]
+        if ps1_path is not None and ps1_path.is_file():
+            cmd.extend(["--launcher", str(ps1_path.resolve())])
+        subprocess.Popen(cmd)
+
+    def script_version(self) -> str:
+        """
+        DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
+        EN: Return the currently installed ARES-35 Linux script version.
+        """
+        return str(getattr(self.launcher, "SCRIPT_VERSION", "1.4.0"))
+
+    def check_script_update(self) -> Dict[str, object]:
+        """
+        DE: Prüft über GitHub Releases, ob eine neuere Skriptversion verfügbar ist.
+        EN: Check GitHub Releases for a newer script version.
+        """
+        return dict(self.launcher.check_for_script_update(timeout=5.0))
+
+    def run_self_update(
+        self,
+        check_info: Optional[Dict[str, object]],
+        emit_log: Callable[[str], None],
+    ) -> Dict[str, object]:
+        """
+        DE: Führt das 1-Klick-Selbst-Update der Skripte aus dem neuesten GitHub-Release aus.
+        EN: Execute the 1-click self-update of scripts from the latest GitHub release.
+        """
+        holder: Dict[str, object] = {}
+
+        def _work() -> None:
+            res = self.launcher.self_update_scripts(force=False, check_info=check_info)
+            holder.update(res)
+
+        self._run_captured(emit_log, _work)
+        return holder
+
+    def restart_self(self) -> None:
+        """
+        DE: Startet die Setup-GUI nach einem erfolgreichen Selbst-Update neu.
+        EN: Restart the Setup GUI process after a successful self-update.
+        """
+        os.execv(sys.executable, [sys.executable, str(pathlib.Path(__file__).resolve()), *sys.argv[1:]])
+
+
+# ---------------------------------------------------------------------------
+# DE: Native KDE/GNOME-Dialog-Helfer für Tkinter-Fallback
+# EN: Native KDE/GNOME file-dialog helpers for the Tkinter fallback
+# ---------------------------------------------------------------------------
+
+def _native_pick_dir(title: str, initial: str) -> Optional[str]:
+    kdialog = shutil.which("kdialog")
+    if kdialog and os.environ.get("XDG_CURRENT_DESKTOP", "").lower().find("kde") != -1:
+        proc = subprocess.run([kdialog, "--title", title, "--getexistingdirectory", initial], capture_output=True, text=True)
+        return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+    zenity = shutil.which("zenity")
+    if zenity:
+        proc = subprocess.run(
+            [zenity, "--file-selection", "--directory", f"--title={title}", f"--filename={initial}/"],
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+    from tkinter import filedialog
+    chosen = filedialog.askdirectory(title=title, initialdir=initial)
+    return chosen or None
+
+
+def _native_pick_ps1(title: str, initial: str) -> Optional[str]:
+    kdialog = shutil.which("kdialog")
+    if kdialog and os.environ.get("XDG_CURRENT_DESKTOP", "").lower().find("kde") != -1:
+        proc = subprocess.run(
+            [kdialog, "--title", title, "--getopenfilename", initial, "*.ps1|PowerShell Launcher (*.ps1)"],
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+    zenity = shutil.which("zenity")
+    if zenity:
+        proc = subprocess.run(
+            [zenity, "--file-selection", f"--title={title}", "--file-filter=ARES35-Launcher.ps1 | *.ps1"],
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+    from tkinter import filedialog
+    chosen = filedialog.askopenfilename(
+        title=title,
+        initialdir=initial,
+        filetypes=[("ARES35 Launcher", "*.ps1"), ("All files", "*.*")],
+    )
+    return chosen or None
+
+
+# ---------------------------------------------------------------------------
+# DE: Primäre Oberfläche – GTK 4 (nutzt XDG-Desktop-Portal für KDE & GNOME)
+# EN: Primary UI - GTK 4 (uses XDG Desktop Portal for native KDE & GNOME)
+# ---------------------------------------------------------------------------
+
+def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> Optional[int]:
+    try:
+        import gi
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gio, GLib, Gtk
+        if not Gtk.init_check():
+            return None
+    except Exception:
+        return None
+
+    class SetupWindow(Gtk.ApplicationWindow):
+        def __init__(self, app: Gtk.Application) -> None:
+            super().__init__(application=app)
+            self.set_default_size(820, 780)
+            self._busy = False
+            self._runners: List[Tuple[str, pathlib.Path, str]] = []
+            self._runner_values: List[str] = []
+            self._lang_codes: List[str] = []
+            self._mode_codes = ["auto", "dxvk", "wined3d"]
+            self._update_info: Optional[Dict[str, object]] = None
+            self._updated_to_version: str = ""
+
+            existing_cfg = ctrl.load_existing_config(initial_dir)
+            init_ps1 = ctrl.detect_initial_ps1(initial_dir, existing_cfg)
+            init_email = str(existing_cfg.get("last_login") or "")
+            init_hud = False
+            if isinstance(existing_cfg.get("env"), dict) and existing_cfg["env"].get("DXVK_HUD"):
+                init_hud = True
+
+            # HeaderBar with update check button & language dropdown
+            header = Gtk.HeaderBar()
+            self.title_label = Gtk.Label()
+            self.title_label.add_css_class("title")
+            header.set_title_widget(self.title_label)
+
+            self.update_check_btn = Gtk.Button()
+            self.update_check_btn.connect("clicked", lambda _b: self._check_updates_async(silent=False))
+            header.pack_start(self.update_check_btn)
+
+            self.lang_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            self.lang_lbl = Gtk.Label()
+            langs = i18n.available_languages()
+            self._lang_codes = [c for c, _ in langs]
+            self.lang_dropdown = Gtk.DropDown.new_from_strings([name for _, name in langs])
+            if i18n.lang in self._lang_codes:
+                self.lang_dropdown.set_selected(self._lang_codes.index(i18n.lang))
+            self.lang_dropdown.connect("notify::selected", self._on_lang_changed)
+            self.lang_box.append(self.lang_lbl)
+            self.lang_box.append(self.lang_dropdown)
+            header.pack_end(self.lang_box)
+            self.set_titlebar(header)
+
+            # Main vertical layout
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            outer.set_margin_top(12)
+            outer.set_margin_bottom(12)
+            outer.set_margin_start(14)
+            outer.set_margin_end(14)
+            self.set_child(outer)
+
+            self.subtitle_label = Gtk.Label(xalign=0)
+            self.subtitle_label.add_css_class("dim-label")
+            outer.append(self.subtitle_label)
+
+            # DE: Verstecktes Update-Banner (erscheint nur, wenn auf GitHub ein Update liegt).
+            # EN: Hidden update banner (shown only when a newer GitHub release is available).
+            self.update_banner = Gtk.Frame()
+            self.update_banner.set_visible(False)
+            upd_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            upd_box.set_margin_top(6)
+            upd_box.set_margin_bottom(6)
+            upd_box.set_margin_start(10)
+            upd_box.set_margin_end(10)
+            self.update_banner_lbl = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+            self.update_now_btn = Gtk.Button()
+            self.update_now_btn.add_css_class("suggested-action")
+            self.update_now_btn.connect("clicked", lambda _b: self._on_self_update())
+            self.update_restart_btn = Gtk.Button()
+            self.update_restart_btn.add_css_class("suggested-action")
+            self.update_restart_btn.set_visible(False)
+            self.update_restart_btn.connect("clicked", lambda _b: ctrl.restart_self())
+            upd_box.append(self.update_banner_lbl)
+            upd_box.append(self.update_now_btn)
+            upd_box.append(self.update_restart_btn)
+            self.update_banner.set_child(upd_box)
+            outer.append(self.update_banner)
+
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_vexpand(True)
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            outer.append(scroll)
+
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            content.set_margin_end(6)
+            scroll.set_child(content)
+
+            # --- Section 1: Paths ---
+            self.sec_paths_lbl = self._section_heading()
+            content.append(self.sec_paths_lbl)
+
+            grid1 = Gtk.Grid(column_spacing=8, row_spacing=6)
+            self.game_dir_lbl = Gtk.Label(xalign=0)
+            self.game_dir_entry = Gtk.Entry(hexpand=True)
+            self.game_dir_entry.set_text(str(initial_dir))
+            self.game_dir_entry.connect("changed", lambda _e: self._on_dir_changed())
+            self.game_dir_btn = Gtk.Button()
+            self.game_dir_btn.connect("clicked", lambda _b: self._pick_game_dir())
+            grid1.attach(self.game_dir_lbl, 0, 0, 1, 1)
+            grid1.attach(self.game_dir_entry, 1, 0, 1, 1)
+            grid1.attach(self.game_dir_btn, 2, 0, 1, 1)
+
+            self.path_warn_lbl = Gtk.Label(xalign=0)
+            self.path_warn_lbl.set_wrap(True)
+            grid1.attach(self.path_warn_lbl, 1, 1, 2, 1)
+
+            self.ps1_lbl = Gtk.Label(xalign=0)
+            self.ps1_entry = Gtk.Entry(hexpand=True)
+            self.ps1_entry.set_text(init_ps1)
+            self.ps1_btn = Gtk.Button()
+            self.ps1_btn.connect("clicked", lambda _b: self._pick_ps1_file())
+            grid1.attach(self.ps1_lbl, 0, 2, 1, 1)
+            grid1.attach(self.ps1_entry, 1, 2, 1, 1)
+            grid1.attach(self.ps1_btn, 2, 2, 1, 1)
+            content.append(grid1)
+
+            # --- Section 2: Account & Invite ---
+            self.sec_acc_lbl = self._section_heading()
+            content.append(self.sec_acc_lbl)
+
+            grid2 = Gtk.Grid(column_spacing=8, row_spacing=6)
+            self.email_lbl = Gtk.Label(xalign=0)
+            self.email_entry = Gtk.Entry(hexpand=True)
+            self.email_entry.set_text(init_email)
+            self.pw_lbl = Gtk.Label(xalign=0)
+            self.pw_entry = Gtk.PasswordEntry(hexpand=True)
+            self.pw_entry.set_show_peek_icon(True)
+            grid2.attach(self.email_lbl, 0, 0, 1, 1)
+            grid2.attach(self.email_entry, 1, 0, 1, 1)
+            grid2.attach(self.pw_lbl, 0, 1, 1, 1)
+            grid2.attach(self.pw_entry, 1, 1, 1, 1)
+            content.append(grid2)
+
+            self.invite_expander = Gtk.Expander()
+            inv_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+            inv_grid.set_margin_top(6)
+            self.inv_code_lbl = Gtk.Label(xalign=0)
+            self.inv_code_entry = Gtk.Entry(hexpand=True)
+            self.inv_pw2_lbl = Gtk.Label(xalign=0)
+            self.inv_pw2_entry = Gtk.PasswordEntry(hexpand=True)
+            self.inv_pw2_entry.set_show_peek_icon(True)
+            self.inv_btn = Gtk.Button()
+            self.inv_btn.connect("clicked", lambda _b: self._on_redeem_invite())
+            inv_grid.attach(self.inv_code_lbl, 0, 0, 1, 1)
+            inv_grid.attach(self.inv_code_entry, 1, 0, 1, 1)
+            inv_grid.attach(self.inv_pw2_lbl, 0, 1, 1, 1)
+            inv_grid.attach(self.inv_pw2_entry, 1, 1, 1, 1)
+            inv_grid.attach(self.inv_btn, 1, 2, 1, 1)
+            self.invite_expander.set_child(inv_grid)
+            content.append(self.invite_expander)
+
+            # --- Section 3: Wine Runner ---
+            self.sec_runner_lbl = self._section_heading()
+            content.append(self.sec_runner_lbl)
+
+            r_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            self.runner_lbl = Gtk.Label(xalign=0)
+            self.runner_dropdown = Gtk.DropDown(hexpand=True)
+            self.runner_refresh_btn = Gtk.Button()
+            self.runner_refresh_btn.connect("clicked", lambda _b: self._refresh_runners())
+            r_row.append(self.runner_lbl)
+            r_row.append(self.runner_dropdown)
+            r_row.append(self.runner_refresh_btn)
+            content.append(r_row)
+
+            self.runner_auto_chk = Gtk.CheckButton()
+            self.runner_auto_chk.set_active(True)
+            content.append(self.runner_auto_chk)
+
+            r_row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            self.runner_install_btn = Gtk.Button()
+            self.runner_install_btn.connect("clicked", lambda _b: self._on_install_runner())
+            self.runner_target_lbl = Gtk.Label(xalign=0)
+            self.runner_target_lbl.add_css_class("dim-label")
+            self.runner_target_lbl.set_wrap(True)
+            r_row2.append(self.runner_install_btn)
+            r_row2.append(self.runner_target_lbl)
+            content.append(r_row2)
+
+            # --- Section 4: Hardware & DXVK ---
+            hw_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            self.sec_hw_lbl = self._section_heading()
+            self.sec_hw_lbl.set_hexpand(True)
+            self.hw_refresh_btn = Gtk.Button()
+            self.hw_refresh_btn.connect("clicked", lambda _b: self._refresh_hardware())
+            hw_hdr.append(self.sec_hw_lbl)
+            hw_hdr.append(self.hw_refresh_btn)
+            content.append(hw_hdr)
+
+            hw_frame = Gtk.Frame()
+            hw_grid = Gtk.Grid(column_spacing=10, row_spacing=4)
+            hw_grid.set_margin_top(8)
+            hw_grid.set_margin_bottom(8)
+            hw_grid.set_margin_start(10)
+            hw_grid.set_margin_end(10)
+            self.hw_gpus_k = Gtk.Label(xalign=0)
+            self.hw_gpus_v = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+            self.hw_vk_k = Gtk.Label(xalign=0)
+            self.hw_vk_v = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+            self.hw_dxvk_k = Gtk.Label(xalign=0)
+            self.hw_dxvk_v = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+            hw_grid.attach(self.hw_gpus_k, 0, 0, 1, 1)
+            hw_grid.attach(self.hw_gpus_v, 1, 0, 1, 1)
+            hw_grid.attach(self.hw_vk_k, 0, 1, 1, 1)
+            hw_grid.attach(self.hw_vk_v, 1, 1, 1, 1)
+            hw_grid.attach(self.hw_dxvk_k, 0, 2, 1, 1)
+            hw_grid.attach(self.hw_dxvk_v, 1, 2, 1, 1)
+            hw_frame.set_child(hw_grid)
+            content.append(hw_frame)
+
+            mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            self.mode_lbl = Gtk.Label(xalign=0)
+            self.mode_dropdown = Gtk.DropDown(hexpand=True)
+            mode_row.append(self.mode_lbl)
+            mode_row.append(self.mode_dropdown)
+            content.append(mode_row)
+
+            self.auto_dxvk_chk = Gtk.CheckButton()
+            self.auto_dxvk_chk.set_active(True)
+            content.append(self.auto_dxvk_chk)
+
+            self.hud_chk = Gtk.CheckButton()
+            self.hud_chk.set_active(init_hud)
+            content.append(self.hud_chk)
+
+            # --- Section 5: Shortcuts ---
+            self.sec_sc_lbl = self._section_heading()
+            content.append(self.sec_sc_lbl)
+
+            self.sc_desktop_chk = Gtk.CheckButton()
+            self.sc_desktop_chk.set_active(True)
+            self.sc_menu_chk = Gtk.CheckButton()
+            self.sc_menu_chk.set_active(True)
+            content.append(self.sc_desktop_chk)
+            content.append(self.sc_menu_chk)
+
+            # --- Collapsible Live Log ---
+            self.log_expander = Gtk.Expander()
+            log_scroll = Gtk.ScrolledWindow()
+            log_scroll.set_min_content_height(150)
+            self.log_view = Gtk.TextView(editable=False, monospace=True)
+            self.log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            self.log_buf = self.log_view.get_buffer()
+            log_scroll.set_child(self.log_view)
+            self.log_expander.set_child(log_scroll)
+            outer.append(self.log_expander)
+
+            # --- Progress & Status ---
+            self.progress_bar = Gtk.ProgressBar()
+            self.progress_bar.set_show_text(True)
+            outer.append(self.progress_bar)
+
+            self.status_lbl = Gtk.Label(xalign=0, wrap=True)
+            outer.append(self.status_lbl)
+
+            # --- Action Buttons ---
+            btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            self.btn_install = Gtk.Button()
+            self.btn_install.add_css_class("suggested-action")
+            self.btn_install.connect("clicked", lambda _b: self._on_full_install())
+
+            self.btn_apply_hw = Gtk.Button()
+            self.btn_apply_hw.connect("clicked", lambda _b: self._on_apply_hw())
+
+            self.btn_shortcut = Gtk.Button()
+            self.btn_shortcut.connect("clicked", lambda _b: self._on_create_shortcut())
+
+            self.btn_mods = Gtk.Button()
+            self.btn_mods.connect("clicked", lambda _b: ctrl.launch_mod_manager(self._game_dir()))
+
+            self.btn_play = Gtk.Button()
+            self.btn_play.connect(
+                "clicked",
+                lambda _b: ctrl.launch_game(self._game_dir(), self._ps1_path()),
+            )
+
+            for b in (self.btn_install, self.btn_apply_hw, self.btn_shortcut, self.btn_mods, self.btn_play):
+                btn_box.append(b)
+            outer.append(btn_box)
+
+            self._action_buttons = [
+                self.btn_install,
+                self.btn_apply_hw,
+                self.btn_shortcut,
+                self.runner_install_btn,
+                self.inv_btn,
+                self.update_check_btn,
+                self.update_now_btn,
+            ]
+
+            self._apply_texts()
+            self._refresh_runners()
+            self._refresh_hardware()
+            self._on_dir_changed()
+            self._check_updates_async(silent=True)
+
+        def _section_heading(self) -> Gtk.Label:
+            lbl = Gtk.Label(xalign=0)
+            lbl.add_css_class("heading")
+            return lbl
+
+        def _game_dir(self) -> pathlib.Path:
+            return pathlib.Path(self.game_dir_entry.get_text().strip() or "~/ARES35-Online").expanduser().resolve()
+
+        def _apply_texts(self) -> None:
+            t = i18n.t
+            self.set_title(t("app_title"))
+            self.title_label.set_text(f"{t('app_title')}  v{ctrl.script_version()}")
+            self.subtitle_label.set_text(t("app_subtitle"))
+            self.update_check_btn.set_label(t("update_check_btn"))
+            self.update_now_btn.set_label(t("update_now_btn"))
+            self.update_restart_btn.set_label(t("update_restart_btn"))
+            if self._updated_to_version:
+                self.update_banner_lbl.set_text(t("update_done_banner", ver=self._updated_to_version))
+            elif self._update_info and self._update_info.get("update_available"):
+                self.update_banner_lbl.set_text(
+                    t(
+                        "update_available_banner",
+                        latest=str(self._update_info.get("latest") or ""),
+                        current=str(self._update_info.get("current") or ctrl.script_version()),
+                    )
+                )
+            self.lang_lbl.set_text(t("lang_label"))
+            self.sec_paths_lbl.set_text(t("sec_paths"))
+            self.game_dir_lbl.set_text(t("game_dir_label"))
+            self.game_dir_btn.set_label(t("browse_btn"))
+            self.ps1_lbl.set_text(t("launcher_ps1_label"))
+            self.ps1_btn.set_label(t("browse_btn"))
+            self.sec_acc_lbl.set_text(t("sec_account"))
+            self.email_lbl.set_text(t("email_label"))
+            self.pw_lbl.set_text(t("password_label"))
+            self.pw_entry.set_property("placeholder-text", t("password_hint"))
+            self.invite_expander.set_label(t("invite_expander"))
+            self.inv_code_lbl.set_text(t("invite_code_label"))
+            self.inv_pw2_lbl.set_text(t("invite_pw2_label"))
+            self.inv_btn.set_label(t("invite_btn"))
+            self.sec_runner_lbl.set_text(t("sec_runner"))
+            self.runner_lbl.set_text(t("runner_label"))
+            self.runner_refresh_btn.set_label(t("runner_refresh_btn"))
+            self.runner_auto_chk.set_label(t("runner_auto_chk"))
+            self.runner_install_btn.set_label(t("runner_install_btn"))
+            self.runner_target_lbl.set_text(
+                t("runner_target_info", path=str(ctrl.default_runner_install_target()))
+            )
+            self.sec_hw_lbl.set_text(t("sec_hardware"))
+            self.hw_refresh_btn.set_label(t("hw_refresh_btn"))
+            self.hw_gpus_k.set_text(t("hw_gpus_label"))
+            self.hw_vk_k.set_text(t("hw_vulkan_label"))
+            self.hw_dxvk_k.set_text(t("hw_dxvk_label"))
+            self.mode_lbl.set_text(t("mode_label"))
+            prev_mode_idx = self.mode_dropdown.get_selected()
+            self.mode_dropdown.set_model(
+                Gtk.StringList.new([t("mode_auto"), t("mode_dxvk"), t("mode_wined3d")])
+            )
+            if 0 <= prev_mode_idx < 3:
+                self.mode_dropdown.set_selected(prev_mode_idx)
+            self.auto_dxvk_chk.set_label(t("auto_dxvk_chk"))
+            self.hud_chk.set_label(t("hud_chk"))
+            self.sec_sc_lbl.set_text(t("sec_shortcuts"))
+            self.sc_desktop_chk.set_label(t("shortcut_desktop_chk"))
+            self.sc_menu_chk.set_label(t("shortcut_menu_chk"))
+            self.log_expander.set_label(t("log_expander"))
+            self.btn_install.set_label(t("btn_install"))
+            self.btn_apply_hw.set_label(t("btn_apply_hw"))
+            self.btn_shortcut.set_label(t("btn_create_shortcut"))
+            self.btn_mods.set_label(t("btn_mods"))
+            self.btn_play.set_label(t("btn_play"))
+            if not self._busy:
+                self.status_lbl.set_text(t("status_ready"))
+            self._on_dir_changed()
+            self._refresh_runners()
+            self._refresh_hardware()
+
+        def _on_lang_changed(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
+            idx = dropdown.get_selected()
+            if 0 <= idx < len(self._lang_codes):
+                i18n.set_language(self._lang_codes[idx])
+                self._apply_texts()
+
+        def _on_dir_changed(self) -> None:
+            path_str = str(self._game_dir())
+            n = len(path_str)
+            if n > 45:
+                self.path_warn_lbl.set_text(i18n.t("path_len_warn", n=n))
+                self.path_warn_lbl.add_css_class("warning")
+            else:
+                self.path_warn_lbl.set_text(i18n.t("path_len_ok", n=n))
+                self.path_warn_lbl.remove_css_class("warning")
+
+        def _pick_game_dir(self) -> None:
+            dlg = Gtk.FileDialog(title=i18n.t("dialog_choose_dir"))
+            cur = self._game_dir()
+            if cur.is_dir():
+                dlg.set_initial_folder(Gio.File.new_for_path(str(cur)))
+            elif cur.parent.is_dir():
+                dlg.set_initial_folder(Gio.File.new_for_path(str(cur.parent)))
+
+            def _done(d: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+                try:
+                    f = d.select_folder_finish(res)
+                    if f and f.get_path():
+                        self.game_dir_entry.set_text(f.get_path())
+                        self._refresh_hardware()
+                except Exception:
+                    pass
+
+            dlg.select_folder(self, None, _done)
+
+        def _pick_ps1_file(self) -> None:
+            dlg = Gtk.FileDialog(title=i18n.t("dialog_choose_ps1"))
+            flt = Gtk.FileFilter()
+            flt.set_name("ARES35-Launcher.ps1 (*.ps1)")
+            flt.add_pattern("*.ps1")
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            filters.append(flt)
+            dlg.set_filters(filters)
+
+            def _done(d: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+                try:
+                    f = d.open_finish(res)
+                    if f and f.get_path():
+                        self.ps1_entry.set_text(f.get_path())
+                except Exception:
+                    pass
+
+            dlg.open(self, None, _done)
+
+        def _refresh_runners(self) -> None:
+            self._runners = ctrl.list_runners()
+            labels = [i18n.t("runner_auto_opt")]
+            self._runner_values = [""]
+            for name, path, kind in self._runners:
+                labels.append(f"[{kind}] {name}  ({path})")
+                self._runner_values.append(str(path))
+            self.runner_dropdown.set_model(Gtk.StringList.new(labels))
+            self.runner_dropdown.set_selected(0)
+
+        def _selected_runner_path(self) -> Optional[str]:
+            idx = self.runner_dropdown.get_selected()
+            if 0 <= idx < len(self._runner_values):
+                return self._runner_values[idx] or None
+            return None
+
+        def _selected_mode(self) -> str:
+            idx = self.mode_dropdown.get_selected()
+            return self._mode_codes[idx] if 0 <= idx < len(self._mode_codes) else "auto"
+
+        def _refresh_hardware(self) -> None:
+            info = ctrl.inspect_hardware(self._game_dir())
+            gpus = info["gpus"]
+            target = info["target_gpu"]
+            if gpus:
+                lines = []
+                for g in gpus:
+                    role = "iGPU" if g.is_igpu else "dGPU"
+                    mark = " ★" if target is not None and g.card == target.card else ""
+                    lines.append(f"{g.name} ({role}){mark}")
+                self.hw_gpus_v.set_text("\n".join(lines))
+            else:
+                self.hw_gpus_v.set_text(i18n.t("hw_none"))
+            icd = info["icd"]
+            if icd is not None:
+                self.hw_vk_v.set_text(f"{icd.path} (API {icd.api_version or '?'})")
+            else:
+                self.hw_vk_v.set_text(i18n.t("hw_none"))
+            self.hw_dxvk_v.set_text(i18n.t("hw_dxvk_yes") if info["dxvk_present"] else i18n.t("hw_dxvk_no"))
+
+        def _append_log(self, line: str) -> None:
+            end_iter = self.log_buf.get_end_iter()
+            self.log_buf.insert(end_iter, line + "\n")
+            mark = self.log_buf.create_mark(None, self.log_buf.get_end_iter(), False)
+            self.log_view.scroll_to_mark(mark, 0.0, False, 0.0, 0.0)
+
+        def _set_busy(self, busy: bool, status_text: str = "") -> None:
+            self._busy = busy
+            for b in self._action_buttons:
+                b.set_sensitive(not busy)
+            if status_text:
+                self.status_lbl.set_text(status_text)
+
+        def _run_bg(self, step_name: str, worker: Callable[[Callable[[str], None], Callable[[float, str], None]], None]) -> None:
+            if self._busy:
+                return
+            self.log_expander.set_expanded(True)
+            self.progress_bar.set_fraction(0.05)
+            self.progress_bar.set_text(step_name)
+            self._set_busy(True, i18n.t("status_running", step=step_name))
+
+            def emit_log(line: str) -> None:
+                GLib.idle_add(self._append_log, line)
+
+            def emit_prog(frac: float, msg: str) -> None:
+                def _upd() -> bool:
+                    self.progress_bar.set_fraction(max(0.0, min(1.0, frac)))
+                    self.progress_bar.set_text(msg)
+                    self.status_lbl.set_text(msg)
+                    return False
+                GLib.idle_add(_upd)
+
+            def _thread() -> None:
+                try:
+                    worker(emit_log, emit_prog)
+                    def _ok() -> bool:
+                        self.progress_bar.set_fraction(1.0)
+                        self.progress_bar.set_text(i18n.t("status_done", step=step_name))
+                        self._set_busy(False, i18n.t("status_done", step=step_name))
+                        self._refresh_runners()
+                        self._refresh_hardware()
+                        return False
+                    GLib.idle_add(_ok)
+                except Exception as exc:
+                    err_str = str(exc)
+                    def _fail() -> bool:
+                        self._append_log(f"[ERROR] {err_str}")
+                        self.progress_bar.set_fraction(0.0)
+                        self.progress_bar.set_text(i18n.t("status_error", err=err_str))
+                        self._set_busy(False, i18n.t("status_error", err=err_str))
+                        return False
+                    GLib.idle_add(_fail)
+
+            threading.Thread(target=_thread, daemon=True).start()
+
+        def _on_full_install(self) -> None:
+            ps1_str = self.ps1_entry.get_text().strip()
+            if not ps1_str or not pathlib.Path(ps1_str).is_file():
+                self.status_lbl.set_text(i18n.t("err_need_ps1"))
+                return
+            email = self.email_entry.get_text().strip()
+            pw = self.pw_entry.get_text()
+            if not email or not pw:
+                self.status_lbl.set_text(i18n.t("err_need_creds"))
+                return
+
+            install_dir = self._game_dir()
+            ps1_path = pathlib.Path(ps1_str).expanduser().resolve()
+            explicit_runner = self._selected_runner_path()
+            auto_runner = self.runner_auto_chk.get_active()
+            mode = self._selected_mode()
+            auto_dxvk = self.auto_dxvk_chk.get_active()
+            hud = self.hud_chk.get_active()
+            sc_desk = self.sc_desktop_chk.get_active()
+            sc_menu = self.sc_menu_chk.get_active()
+
+            self._run_bg(
+                i18n.t("step_install_all"),
+                lambda log_cb, prog_cb: ctrl.run_full_install(
+                    install_dir=install_dir,
+                    ps1_path=ps1_path,
+                    email=email,
+                    password=pw,
+                    explicit_runner=explicit_runner,
+                    auto_runner=auto_runner,
+                    mode=mode,
+                    auto_dxvk=auto_dxvk,
+                    hud=hud,
+                    create_desktop=sc_desk,
+                    create_menu=sc_menu,
+                    emit_log=log_cb,
+                    emit_progress=prog_cb,
+                ),
+            )
+
+        def _on_apply_hw(self) -> None:
+            install_dir = self._game_dir()
+            ps1_str = self.ps1_entry.get_text().strip()
+            ps1_path = pathlib.Path(ps1_str).expanduser().resolve() if ps1_str and pathlib.Path(ps1_str).is_file() else None
+            sel_runner = self._selected_runner_path()
+            runner_path = pathlib.Path(sel_runner) if sel_runner else None
+            mode = self._selected_mode()
+            auto_dxvk = self.auto_dxvk_chk.get_active()
+            hud = self.hud_chk.get_active()
+
+            def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                prog_cb(0.3, i18n.t("step_hw_only"))
+                ctrl.apply_hardware_and_dxvk(
+                    install_dir=install_dir,
+                    ps1_path=ps1_path,
+                    runner_path=runner_path,
+                    mode=mode,
+                    auto_dxvk=auto_dxvk,
+                    hud=hud,
+                    emit_log=log_cb,
+                )
+                prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_hw_only")))
+
+            self._run_bg(i18n.t("step_hw_only"), _job)
+
+        def _on_install_runner(self) -> None:
+            def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                prog_cb(0.25, i18n.t("step_runner"))
+                ctrl.install_runner_only(force=True, emit_log=log_cb)
+                prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_runner")))
+
+            self._run_bg(i18n.t("step_runner"), _job)
+
+        def _on_redeem_invite(self) -> None:
+            ps1_str = self.ps1_entry.get_text().strip()
+            if not ps1_str or not pathlib.Path(ps1_str).is_file():
+                self.status_lbl.set_text(i18n.t("err_need_ps1"))
+                return
+            code = self.inv_code_entry.get_text().strip()
+            email = self.email_entry.get_text().strip()
+            pw1 = self.pw_entry.get_text()
+            pw2 = self.inv_pw2_entry.get_text()
+            if not code or not email or not pw1:
+                self.status_lbl.set_text(i18n.t("err_need_invite"))
+                return
+            if pw1 != pw2:
+                self.status_lbl.set_text(i18n.t("err_pw_mismatch"))
+                return
+
+            ps1_path = pathlib.Path(ps1_str).expanduser().resolve()
+
+            def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                prog_cb(0.4, i18n.t("step_invite"))
+                ok, msg = ctrl.redeem_invite(ps1_path, code, email, pw1, log_cb)
+                log_cb(msg)
+                if not ok:
+                    raise RuntimeError(msg)
+
+            self._run_bg(i18n.t("step_invite"), _job)
+
+        def _ps1_path(self) -> Optional[pathlib.Path]:
+            ps1_str = self.ps1_entry.get_text().strip()
+            if ps1_str:
+                p = pathlib.Path(ps1_str).expanduser().resolve()
+                if p.is_file():
+                    return p
+            return None
+
+        def _on_create_shortcut(self) -> None:
+            desk = self.sc_desktop_chk.get_active()
+            menu = self.sc_menu_chk.get_active()
+            if not desk and not menu:
+                self.status_lbl.set_text(i18n.t("shortcut_none_selected"))
+                return
+            paths = create_desktop_shortcuts(
+                self._game_dir(),
+                create_desktop=desk,
+                create_menu=menu,
+                ps1_path=self._ps1_path(),
+            )
+            joined = ", ".join(str(p) for p in paths)
+            self._append_log(i18n.t("shortcut_created", paths=joined))
+            self.status_lbl.set_text(i18n.t("shortcut_created", paths=joined))
+
+        def _check_updates_async(self, silent: bool = True) -> None:
+            if not silent:
+                self.status_lbl.set_text(i18n.t("update_checking"))
+
+            def _worker() -> None:
+                info = ctrl.check_script_update()
+
+                def _apply() -> bool:
+                    self._update_info = info
+                    if info.get("update_available"):
+                        self.update_banner_lbl.set_text(
+                            i18n.t(
+                                "update_available_banner",
+                                latest=str(info.get("latest") or ""),
+                                current=str(info.get("current") or ctrl.script_version()),
+                            )
+                        )
+                        self.update_now_btn.set_visible(True)
+                        self.update_restart_btn.set_visible(False)
+                        self.update_banner.set_visible(True)
+                        if not silent:
+                            self.status_lbl.set_text(self.update_banner_lbl.get_text())
+                    elif not silent:
+                        err = str(info.get("error") or "")
+                        if err:
+                            self._append_log(f"[UPDATE] {err}")
+                            self.status_lbl.set_text(err)
+                        else:
+                            msg = i18n.t("update_uptodate", ver=str(info.get("current") or ctrl.script_version()))
+                            self._append_log(msg)
+                            self.status_lbl.set_text(msg)
+                    return False
+
+                GLib.idle_add(_apply)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _on_self_update(self) -> None:
+            info = self._update_info
+
+            def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                prog_cb(0.25, i18n.t("step_self_update"))
+                res = ctrl.run_self_update(info, emit_log=log_cb)
+                if res.get("updated"):
+                    new_ver = str(res.get("to_version") or "")
+
+                    def _show_restart() -> bool:
+                        self._updated_to_version = new_ver
+                        self.update_banner_lbl.set_text(i18n.t("update_done_banner", ver=new_ver))
+                        self.update_now_btn.set_visible(False)
+                        self.update_restart_btn.set_visible(True)
+                        self.update_banner.set_visible(True)
+                        return False
+
+                    GLib.idle_add(_show_restart)
+                prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_self_update")))
+
+            self._run_bg(i18n.t("step_self_update"), _job)
+
+    app = Gtk.Application(application_id="org.ares35.LinuxSetup")
+
+    def _on_activate(a: Gtk.Application) -> None:
+        win = SetupWindow(a)
+        win.present()
+
+    app.connect("activate", _on_activate)
+    return int(app.run([]))
+
+
+# ---------------------------------------------------------------------------
+# DE: Fallback-Oberfläche – Tkinter (mit nativen kdialog/zenity-Auswahldialogen)
+# EN: Fallback UI - Tkinter (with native kdialog/zenity file/folder pickers)
+# ---------------------------------------------------------------------------
+
+def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> int:
+    import tkinter as tk
+    from tkinter import scrolledtext, ttk
+
+    root = tk.Tk()
+    root.geometry("820x760")
+    existing_cfg = ctrl.load_existing_config(initial_dir)
+    init_ps1 = ctrl.detect_initial_ps1(initial_dir, existing_cfg)
+    init_email = str(existing_cfg.get("last_login") or "")
+    init_hud = bool(isinstance(existing_cfg.get("env"), dict) and existing_cfg["env"].get("DXVK_HUD"))
+
+    t = i18n.t
+    root.title(t("app_title"))
+
+    frm = ttk.Frame(root, padding=12)
+    frm.pack(fill="both", expand=True)
+
+    ttk.Label(frm, text=f"{t('app_title')}  v{ctrl.script_version()}", font=("Sans", 13, "bold")).pack(anchor="w")
+    ttk.Label(frm, text=t("app_subtitle")).pack(anchor="w", pady=(0, 8))
+
+    upd_state: Dict[str, object] = {"info": None}
+    upd_frame = ttk.Frame(frm)
+    upd_lbl_var = tk.StringVar(value="")
+    ttk.Label(upd_frame, textvariable=upd_lbl_var).pack(side="left", fill="x", expand=True)
+    upd_btn = ttk.Button(upd_frame, text=t("update_now_btn"))
+    upd_btn.pack(side="right", padx=4)
+
+    # Paths
+    p_frm = ttk.LabelFrame(frm, text=t("sec_paths"), padding=8)
+    p_frm.pack(fill="x", pady=4)
+    dir_var = tk.StringVar(value=str(initial_dir))
+    ps1_var = tk.StringVar(value=init_ps1)
+
+    row0 = ttk.Frame(p_frm)
+    row0.pack(fill="x", pady=2)
+    ttk.Label(row0, text=t("game_dir_label"), width=22).pack(side="left")
+    ttk.Entry(row0, textvariable=dir_var).pack(side="left", fill="x", expand=True, padx=4)
+    ttk.Button(
+        row0,
+        text=t("browse_btn"),
+        command=lambda: dir_var.set(_native_pick_dir(t("dialog_choose_dir"), dir_var.get()) or dir_var.get()),
+    ).pack(side="left")
+
+    row1 = ttk.Frame(p_frm)
+    row1.pack(fill="x", pady=2)
+    ttk.Label(row1, text=t("launcher_ps1_label"), width=22).pack(side="left")
+    ttk.Entry(row1, textvariable=ps1_var).pack(side="left", fill="x", expand=True, padx=4)
+    ttk.Button(
+        row1,
+        text=t("browse_btn"),
+        command=lambda: ps1_var.set(_native_pick_ps1(t("dialog_choose_ps1"), str(pathlib.Path(dir_var.get()).parent)) or ps1_var.get()),
+    ).pack(side="left")
+
+    # Account
+    a_frm = ttk.LabelFrame(frm, text=t("sec_account"), padding=8)
+    a_frm.pack(fill="x", pady=4)
+    email_var = tk.StringVar(value=init_email)
+    pw_var = tk.StringVar()
+    for lbl_key, var, show in (("email_label", email_var, ""), ("password_label", pw_var, "•")):
+        r = ttk.Frame(a_frm)
+        r.pack(fill="x", pady=2)
+        ttk.Label(r, text=t(lbl_key), width=22).pack(side="left")
+        ttk.Entry(r, textvariable=var, show=show).pack(side="left", fill="x", expand=True, padx=4)
+
+    # Options (Runner + Hardware + Shortcuts)
+    o_frm = ttk.LabelFrame(frm, text=t("sec_hardware"), padding=8)
+    o_frm.pack(fill="x", pady=4)
+    auto_runner_var = tk.BooleanVar(value=True)
+    auto_dxvk_var = tk.BooleanVar(value=True)
+    hud_var = tk.BooleanVar(value=init_hud)
+    sc_desk_var = tk.BooleanVar(value=True)
+    sc_menu_var = tk.BooleanVar(value=True)
+    mode_var = tk.StringVar(value="auto")
+
+    ttk.Checkbutton(o_frm, text=t("runner_auto_chk"), variable=auto_runner_var).pack(anchor="w")
+    ttk.Checkbutton(o_frm, text=t("auto_dxvk_chk"), variable=auto_dxvk_var).pack(anchor="w")
+    ttk.Checkbutton(o_frm, text=t("hud_chk"), variable=hud_var).pack(anchor="w")
+    ttk.Checkbutton(o_frm, text=t("shortcut_desktop_chk"), variable=sc_desk_var).pack(anchor="w")
+    ttk.Checkbutton(o_frm, text=t("shortcut_menu_chk"), variable=sc_menu_var).pack(anchor="w")
+
+    # Log & status
+    log_box = scrolledtext.ScrolledText(frm, height=12, state="disabled")
+    log_box.pack(fill="both", expand=True, pady=6)
+    prog = ttk.Progressbar(frm, maximum=100)
+    prog.pack(fill="x", pady=2)
+    status_var = tk.StringVar(value=t("status_ready"))
+    ttk.Label(frm, textvariable=status_var).pack(anchor="w", pady=2)
+
+    def append_log(line: str) -> None:
+        log_box.configure(state="normal")
+        log_box.insert("end", line + "\n")
+        log_box.see("end")
+        log_box.configure(state="disabled")
+
+    def run_bg(step: str, fn: Callable[[Callable[[str], None], Callable[[float, str], None]], None]) -> None:
+        status_var.set(t("status_running", step=step))
+        def _t() -> None:
+            try:
+                fn(
+                    lambda l: root.after(0, append_log, l),
+                    lambda f, m: root.after(0, lambda: (prog.configure(value=f * 100), status_var.set(m))),
+                )
+                root.after(0, lambda: (prog.configure(value=100), status_var.set(t("status_done", step=step))))
+            except Exception as exc:
+                root.after(0, lambda: (append_log(f"[ERROR] {exc}"), status_var.set(t("status_error", err=str(exc)))))
+        threading.Thread(target=_t, daemon=True).start()
+
+    btns = ttk.Frame(frm)
+    btns.pack(fill="x", pady=6)
+    ttk.Button(
+        btns,
+        text=t("btn_install"),
+        command=lambda: run_bg(
+            t("step_install_all"),
+            lambda log_cb, prog_cb: ctrl.run_full_install(
+                install_dir=pathlib.Path(dir_var.get()).expanduser().resolve(),
+                ps1_path=pathlib.Path(ps1_var.get()).expanduser().resolve(),
+                email=email_var.get().strip(),
+                password=pw_var.get(),
+                explicit_runner=None,
+                auto_runner=auto_runner_var.get(),
+                mode=mode_var.get(),
+                auto_dxvk=auto_dxvk_var.get(),
+                hud=hud_var.get(),
+                create_desktop=sc_desk_var.get(),
+                create_menu=sc_menu_var.get(),
+                emit_log=log_cb,
+                emit_progress=prog_cb,
+            ),
+        ),
+    ).pack(side="left", padx=3)
+    ttk.Button(
+        btns,
+        text=t("btn_apply_hw"),
+        command=lambda: run_bg(
+            t("step_hw_only"),
+            lambda log_cb, prog_cb: ctrl.apply_hardware_and_dxvk(
+                install_dir=pathlib.Path(dir_var.get()).expanduser().resolve(),
+                ps1_path=pathlib.Path(ps1_var.get()).expanduser().resolve() if ps1_var.get().strip() else None,
+                runner_path=None,
+                mode=mode_var.get(),
+                auto_dxvk=auto_dxvk_var.get(),
+                hud=hud_var.get(),
+                emit_log=log_cb,
+            ),
+        ),
+    ).pack(side="left", padx=3)
+    ttk.Button(
+        btns,
+        text=t("btn_mods"),
+        command=lambda: ctrl.launch_mod_manager(pathlib.Path(dir_var.get()).expanduser().resolve()),
+    ).pack(side="left", padx=3)
+    ttk.Button(
+        btns,
+        text=t("btn_play"),
+        command=lambda: ctrl.launch_game(
+            pathlib.Path(dir_var.get()).expanduser().resolve(),
+            pathlib.Path(ps1_var.get()).expanduser().resolve() if ps1_var.get().strip() else None,
+        ),
+    ).pack(side="left", padx=3)
+
+    def _do_tk_self_update() -> None:
+        def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+            prog_cb(0.25, t("step_self_update"))
+            res = ctrl.run_self_update(
+                upd_state["info"] if isinstance(upd_state.get("info"), dict) else None,
+                emit_log=log_cb,
+            )
+            if res.get("updated"):
+                new_ver = str(res.get("to_version") or "")
+                root.after(0, lambda: (
+                    upd_lbl_var.set(t("update_done_banner", ver=new_ver)),
+                    upd_btn.configure(text=t("update_restart_btn"), command=ctrl.restart_self),
+                ))
+            prog_cb(1.0, t("status_done", step=t("step_self_update")))
+
+        run_bg(t("step_self_update"), _job)
+
+    upd_btn.configure(command=_do_tk_self_update)
+
+    def _check_tk_updates(silent: bool = True) -> None:
+        if not silent:
+            status_var.set(t("update_checking"))
+
+        def _w() -> None:
+            info = ctrl.check_script_update()
+            upd_state["info"] = info
+
+            def _apply() -> None:
+                if info.get("update_available"):
+                    upd_lbl_var.set(
+                        t(
+                            "update_available_banner",
+                            latest=str(info.get("latest") or ""),
+                            current=str(info.get("current") or ctrl.script_version()),
+                        )
+                    )
+                    upd_frame.pack(fill="x", pady=(0, 6), before=p_frm)
+                    if not silent:
+                        status_var.set(upd_lbl_var.get())
+                elif not silent:
+                    err = str(info.get("error") or "")
+                    msg = err or t("update_uptodate", ver=str(info.get("current") or ctrl.script_version()))
+                    append_log(msg)
+                    status_var.set(msg)
+
+            root.after(0, _apply)
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    ttk.Button(btns, text=t("update_check_btn"), command=lambda: _check_tk_updates(silent=False)).pack(side="right", padx=3)
+    _check_tk_updates(silent=True)
+
+    root.mainloop()
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="ARES-35 Linux – Graphical Setup & Management Assistant (GTK 4 / Tkinter)"
+    )
+    parser.add_argument("--dir", default=None, help="Pre-selected ARES-35 game folder")
+    parser.add_argument("--lang", default=None, help="Language code (e.g. en, de, or custom file in locales/)")
+    parser.add_argument("--tk", action="store_true", help="Force Tkinter fallback instead of GTK 4")
+    args = parser.parse_args(argv)
+
+    i18n = I18n(initial_lang=args.lang)
+    ctrl = SetupController()
+    initial_dir = ctrl.default_game_dir(args.dir)
+
+    if not args.tk:
+        rc = run_gtk4_gui(ctrl, i18n, initial_dir)
+        if rc is not None:
+            return rc
+
+    return run_tk_gui(ctrl, i18n, initial_dir)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

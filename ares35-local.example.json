@@ -1,0 +1,15 @@
+{
+  "launcher": "/path/to/ARES-35 Launcher/ARES35-Launcher.ps1",
+  "prefix": "/path/to/ARES35-Online/.wine32-prefix",
+  "runner": "/path/to/your/32bit-capable-wine/bin/wine",
+  "env": {
+    "WINEARCH": "win32",
+    "WINEDLLOVERRIDES": "d3d9=n;nvapi,nvapi64=d",
+    "DXVK_CONFIG_FILE": "/path/to/ARES35-Online/dxvk.conf",
+    "LC_ALL": "C",
+    "DXVK_FILTER_DEVICE_NAME": "NVIDIA",
+    "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/nvidia_icd.i686.json",
+    "__NV_PRIME_RENDER_OFFLOAD": "1",
+    "__GLX_VENDOR_LIBRARY_NAME": "nvidia"
+  }
+}

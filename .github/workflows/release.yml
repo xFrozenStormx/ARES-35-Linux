@@ -1,0 +1,93 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax & self-test check
+        run: |
+          python3 -m py_compile ares35-linux.py ares35-setup-gui.py ares35-configure-hardware.py mod-manager/ares35-mods.py
+          python3 ares35-linux.py selftest
+
+      - name: Build release ZIP archives & SHA-256 checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import zipfile
+
+          root = pathlib.Path(".")
+          out_dir = pathlib.Path("dist")
+          out_dir.mkdir(exist_ok=True)
+
+          main_files = [
+              "README.md",
+              "README-DE.md",
+              "README-EN.md",
+              "QUICKSTART-DE-EN.txt",
+              "GRAPHICS-TROUBLESHOOTING-DE.md",
+              "GRAPHICS-TROUBLESHOOTING-EN.md",
+              "ares35-linux.py",
+              "ares35-setup-gui.py",
+              "ares35-configure-hardware.py",
+              "ares35-local.example.json",
+              "dxvk.conf",
+              "mod-manager/ares35-mods.py",
+              "mod-manager/README-DE.md",
+              "mod-manager/README-EN.md",
+          ]
+          mod_files = [
+              "mod-manager/ares35-mods.py",
+              "mod-manager/README-DE.md",
+              "mod-manager/README-EN.md",
+          ]
+
+          def build_zip(zip_path: pathlib.Path, files: list[str], strip_mod_prefix: bool = False) -> None:
+              with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  for rel in files:
+                      src = root / rel
+                      if not src.is_file():
+                          raise FileNotFoundError(f"Missing release file: {rel}")
+                      arcname = rel.removeprefix("mod-manager/") if strip_mod_prefix else rel
+                      info = zipfile.ZipInfo(arcname)
+                      info.compress_type = zipfile.ZIP_DEFLATED
+                      mode = 0o755 if src.suffix == ".py" else 0o644
+                      info.external_attr = (0o100000 | mode) << 16
+                      zf.writestr(info, src.read_bytes())
+              digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+              (zip_path.parent / f"{zip_path.name}.sha256").write_text(
+                  f"{digest}  {zip_path.name}\n", encoding="utf-8"
+              )
+              print(f"Built {zip_path.name} ({zip_path.stat().st_size} bytes, sha256={digest[:16]}...)")
+
+          build_zip(out_dir / "ARES35-Linux.zip", main_files, strip_mod_prefix=False)
+          build_zip(out_dir / "ARES35-ModManager-Linux.zip", mod_files, strip_mod_prefix=True)
+          PY
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/ARES35-Linux.zip
+            dist/ARES35-Linux.zip.sha256
+            dist/ARES35-ModManager-Linux.zip
+            dist/ARES35-ModManager-Linux.zip.sha256

@@ -1,0 +1,20 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local backups & scratch notes (never publish to GitHub)
+*.bak
+STATUS-NOTES.md
+*.zip
+*.sha256
+
+# Local user/game configuration & runtime data
+ares35-local.json
+.ares35-launcher/
+.ares35-mods/
+.wine32-prefix/
+.proton-prefix/
+*.log
+*.ps1
+server.cer
