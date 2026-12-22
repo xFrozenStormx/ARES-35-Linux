@@ -621,7 +621,7 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.4.1"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.4.2"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
@@ -1435,97 +1435,344 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
 
 
 # ---------------------------------------------------------------------------
-# DE: Fallback-Oberfläche – Tkinter (mit nativen kdialog/zenity-Auswahldialogen)
-# EN: Fallback UI - Tkinter (with native kdialog/zenity file/folder pickers)
+# DE: Fallback-Oberfläche – Tkinter (volle Funktionsparität zu GTK 4, mit nativen
+#     kdialog/zenity-Auswahldialogen für Distros ohne GTK-4-Bindings wie Pop!_OS)
+# EN: Fallback UI - Tkinter (full feature parity with GTK 4, with native
+#     kdialog/zenity pickers for distros without GTK 4 bindings such as Pop!_OS)
 # ---------------------------------------------------------------------------
 
 def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> int:
+    """
+    DE: Startet die vollständige Tkinter-Oberfläche als Fallback, wenn GTK 4 nicht
+        verfügbar ist (alle 5 Sektionen, Sprachwechsel, Runner, Hardware, Invite & Updates).
+    EN: Launch the full-featured Tkinter UI fallback when GTK 4 is unavailable
+        (all 5 sections, language switcher, runner, hardware, invite & updates).
+    """
     import tkinter as tk
     from tkinter import scrolledtext, ttk
 
     root = tk.Tk()
-    root.geometry("820x760")
+    root.geometry("860x820")
+    root.minsize(720, 620)
+
+    style = ttk.Style(root)
+    if "clam" in style.theme_names():
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+    style.configure("Title.TLabel", font=("Sans", 13, "bold"))
+    style.configure("Sub.TLabel", foreground="#555555")
+    style.configure("Warn.TLabel", foreground="#b45309")
+    style.configure("Ok.TLabel", foreground="#2e6f40")
+    style.configure("Dim.TLabel", foreground="#555555")
+
     existing_cfg = ctrl.load_existing_config(initial_dir)
     init_ps1 = ctrl.detect_initial_ps1(initial_dir, existing_cfg)
     init_email = str(existing_cfg.get("last_login") or "")
     init_hud = bool(isinstance(existing_cfg.get("env"), dict) and existing_cfg["env"].get("DXVK_HUD"))
 
-    t = i18n.t
-    root.title(t("app_title"))
+    # DE: Laufzeit-Zustand für Runner, Grafikmodus, Sprache und Updates
+    # EN: Runtime state for runners, graphics mode, language, and updates
+    state: Dict[str, object] = {
+        "busy": False,
+        "runners": [],
+        "runner_values": [""],
+        "mode_codes": ["auto", "dxvk", "wined3d"],
+        "lang_codes": [],
+        "update_info": None,
+        "updated_to_version": "",
+        "invite_open": False,
+    }
 
-    frm = ttk.Frame(root, padding=12)
-    frm.pack(fill="both", expand=True)
+    outer = ttk.Frame(root, padding=10)
+    outer.pack(fill="both", expand=True)
 
-    ttk.Label(frm, text=f"{t('app_title')}  v{ctrl.script_version()}", font=("Sans", 13, "bold")).pack(anchor="w")
-    ttk.Label(frm, text=t("app_subtitle")).pack(anchor="w", pady=(0, 8))
+    # --- Header bar (Title + Check Updates + Language Switcher) ---
+    hdr = ttk.Frame(outer)
+    hdr.pack(fill="x", pady=(0, 4))
 
-    upd_state: Dict[str, object] = {"info": None}
-    upd_frame = ttk.Frame(frm)
+    hdr_left = ttk.Frame(hdr)
+    hdr_left.pack(side="left", fill="x", expand=True)
+    title_lbl = ttk.Label(hdr_left, style="Title.TLabel")
+    title_lbl.pack(anchor="w")
+    sub_lbl = ttk.Label(hdr_left, style="Sub.TLabel")
+    sub_lbl.pack(anchor="w")
+
+    hdr_right = ttk.Frame(hdr)
+    hdr_right.pack(side="right", anchor="n")
+    update_check_btn = ttk.Button(hdr_right)
+    update_check_btn.pack(side="left", padx=(0, 8))
+
+    lang_lbl = ttk.Label(hdr_right)
+    lang_lbl.pack(side="left", padx=(0, 4))
+    langs = i18n.available_languages()
+    state["lang_codes"] = [c for c, _ in langs]
+    lang_names = [name for _, name in langs]
+    lang_var = tk.StringVar(
+        value=lang_names[state["lang_codes"].index(i18n.lang)]
+        if i18n.lang in state["lang_codes"]
+        else (lang_names[0] if lang_names else "")
+    )
+    lang_combo = ttk.Combobox(hdr_right, textvariable=lang_var, values=lang_names, state="readonly", width=16)
+    lang_combo.pack(side="left")
+
+    # --- Hidden Update Banner ---
+    upd_frame = ttk.Frame(outer, relief="solid", borderwidth=1, padding=6)
     upd_lbl_var = tk.StringVar(value="")
     ttk.Label(upd_frame, textvariable=upd_lbl_var).pack(side="left", fill="x", expand=True)
-    upd_btn = ttk.Button(upd_frame, text=t("update_now_btn"))
+    upd_btn = ttk.Button(upd_frame)
     upd_btn.pack(side="right", padx=4)
 
-    # Paths
-    p_frm = ttk.LabelFrame(frm, text=t("sec_paths"), padding=8)
+    # --- Scrollable main content container ---
+    scroll_wrap = ttk.Frame(outer)
+    scroll_wrap.pack(fill="both", expand=True, pady=(4, 4))
+
+    canvas = tk.Canvas(scroll_wrap, highlightthickness=0, borderwidth=0)
+    vscroll = ttk.Scrollbar(scroll_wrap, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=vscroll.set)
+    vscroll.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
+
+    content = ttk.Frame(canvas, padding=(0, 0, 6, 0))
+    canvas_win = canvas.create_window((0, 0), window=content, anchor="nw")
+
+    def _on_content_configure(_evt: object) -> None:
+        canvas.configure(scrollregion=canvas.bbox("all"))
+
+    def _on_canvas_configure(evt: object) -> None:
+        width = getattr(evt, "width", 0)
+        if width > 0:
+            canvas.itemconfigure(canvas_win, width=width)
+
+    content.bind("<Configure>", _on_content_configure)
+    canvas.bind("<Configure>", _on_canvas_configure)
+
+    def _on_mousewheel(evt: object) -> None:
+        # DE: Nicht scrollen, wenn der Mauszeiger über dem Log-Feld liegt.
+        # EN: Do not scroll the main canvas when pointer is inside the log box.
+        widget = getattr(evt, "widget", None)
+        if widget is log_box:
+            return
+        num = getattr(evt, "num", None)
+        delta = getattr(evt, "delta", 0)
+        if num == 4 or delta > 0:
+            canvas.yview_scroll(-3, "units")
+        elif num == 5 or delta < 0:
+            canvas.yview_scroll(3, "units")
+
+    root.bind_all("<Button-4>", _on_mousewheel)
+    root.bind_all("<Button-5>", _on_mousewheel)
+    root.bind_all("<MouseWheel>", _on_mousewheel)
+
+    # --- Section 1: Paths ---
+    p_frm = ttk.LabelFrame(content, padding=8)
     p_frm.pack(fill="x", pady=4)
     dir_var = tk.StringVar(value=str(initial_dir))
     ps1_var = tk.StringVar(value=init_ps1)
 
     row0 = ttk.Frame(p_frm)
     row0.pack(fill="x", pady=2)
-    ttk.Label(row0, text=t("game_dir_label"), width=22).pack(side="left")
+    game_dir_lbl = ttk.Label(row0, width=22)
+    game_dir_lbl.pack(side="left")
     ttk.Entry(row0, textvariable=dir_var).pack(side="left", fill="x", expand=True, padx=4)
-    ttk.Button(
-        row0,
-        text=t("browse_btn"),
-        command=lambda: dir_var.set(_native_pick_dir(t("dialog_choose_dir"), dir_var.get()) or dir_var.get()),
-    ).pack(side="left")
+    game_dir_btn = ttk.Button(row0)
+    game_dir_btn.pack(side="left")
+
+    path_warn_lbl = ttk.Label(p_frm, wraplength=740, justify="left")
+    path_warn_lbl.pack(anchor="w", padx=(4, 0), pady=(2, 4))
 
     row1 = ttk.Frame(p_frm)
     row1.pack(fill="x", pady=2)
-    ttk.Label(row1, text=t("launcher_ps1_label"), width=22).pack(side="left")
+    ps1_lbl = ttk.Label(row1, width=22)
+    ps1_lbl.pack(side="left")
     ttk.Entry(row1, textvariable=ps1_var).pack(side="left", fill="x", expand=True, padx=4)
-    ttk.Button(
-        row1,
-        text=t("browse_btn"),
-        command=lambda: ps1_var.set(_native_pick_ps1(t("dialog_choose_ps1"), str(pathlib.Path(dir_var.get()).parent)) or ps1_var.get()),
-    ).pack(side="left")
+    ps1_btn = ttk.Button(row1)
+    ps1_btn.pack(side="left")
 
-    # Account
-    a_frm = ttk.LabelFrame(frm, text=t("sec_account"), padding=8)
+    # --- Section 2: Account & Invite ---
+    a_frm = ttk.LabelFrame(content, padding=8)
     a_frm.pack(fill="x", pady=4)
     email_var = tk.StringVar(value=init_email)
     pw_var = tk.StringVar()
-    for lbl_key, var, show in (("email_label", email_var, ""), ("password_label", pw_var, "•")):
-        r = ttk.Frame(a_frm)
-        r.pack(fill="x", pady=2)
-        ttk.Label(r, text=t(lbl_key), width=22).pack(side="left")
-        ttk.Entry(r, textvariable=var, show=show).pack(side="left", fill="x", expand=True, padx=4)
+    pw_show_var = tk.BooleanVar(value=False)
 
-    # Options (Runner + Hardware + Shortcuts)
-    o_frm = ttk.LabelFrame(frm, text=t("sec_hardware"), padding=8)
-    o_frm.pack(fill="x", pady=4)
+    row_em = ttk.Frame(a_frm)
+    row_em.pack(fill="x", pady=2)
+    email_lbl = ttk.Label(row_em, width=22)
+    email_lbl.pack(side="left")
+    ttk.Entry(row_em, textvariable=email_var).pack(side="left", fill="x", expand=True, padx=4)
+
+    row_pw = ttk.Frame(a_frm)
+    row_pw.pack(fill="x", pady=2)
+    pw_lbl = ttk.Label(row_pw, width=22)
+    pw_lbl.pack(side="left")
+    pw_entry = ttk.Entry(row_pw, textvariable=pw_var, show="•")
+    pw_entry.pack(side="left", fill="x", expand=True, padx=4)
+    pw_toggle_chk = ttk.Checkbutton(
+        row_pw,
+        text="👁",
+        variable=pw_show_var,
+        command=lambda: (
+            pw_entry.configure(show="" if pw_show_var.get() else "•"),
+            inv_pw2_entry.configure(show="" if pw_show_var.get() else "•"),
+        ),
+    )
+    pw_toggle_chk.pack(side="left")
+
+    # Collapsible Invite Code sub-panel
+    invite_toggle_btn = ttk.Button(a_frm)
+    invite_toggle_btn.pack(anchor="w", pady=(6, 2))
+    inv_panel = ttk.Frame(a_frm, padding=(12, 4, 0, 2))
+    inv_code_var = tk.StringVar()
+    inv_pw2_var = tk.StringVar()
+
+    row_ic = ttk.Frame(inv_panel)
+    row_ic.pack(fill="x", pady=2)
+    inv_code_lbl = ttk.Label(row_ic, width=20)
+    inv_code_lbl.pack(side="left")
+    ttk.Entry(row_ic, textvariable=inv_code_var).pack(side="left", fill="x", expand=True, padx=4)
+
+    row_ipw = ttk.Frame(inv_panel)
+    row_ipw.pack(fill="x", pady=2)
+    inv_pw2_lbl = ttk.Label(row_ipw, width=20)
+    inv_pw2_lbl.pack(side="left")
+    inv_pw2_entry = ttk.Entry(row_ipw, textvariable=inv_pw2_var, show="•")
+    inv_pw2_entry.pack(side="left", fill="x", expand=True, padx=4)
+
+    inv_btn = ttk.Button(inv_panel)
+    inv_btn.pack(anchor="w", pady=(4, 2))
+
+    # --- Section 3: Wine Runner ---
+    r_frm = ttk.LabelFrame(content, padding=8)
+    r_frm.pack(fill="x", pady=4)
+
+    r_row1 = ttk.Frame(r_frm)
+    r_row1.pack(fill="x", pady=2)
+    runner_lbl = ttk.Label(r_row1, width=22)
+    runner_lbl.pack(side="left")
+    runner_var = tk.StringVar()
+    runner_combo = ttk.Combobox(r_row1, textvariable=runner_var, state="readonly")
+    runner_combo.pack(side="left", fill="x", expand=True, padx=4)
+    runner_refresh_btn = ttk.Button(r_row1)
+    runner_refresh_btn.pack(side="left")
+
     auto_runner_var = tk.BooleanVar(value=True)
+    runner_auto_chk = ttk.Checkbutton(r_frm, variable=auto_runner_var)
+    runner_auto_chk.pack(anchor="w", pady=(4, 2))
+
+    r_row2 = ttk.Frame(r_frm)
+    r_row2.pack(fill="x", pady=2)
+    runner_install_btn = ttk.Button(r_row2)
+    runner_install_btn.pack(side="left", padx=(0, 8))
+    runner_target_lbl = ttk.Label(r_row2, style="Dim.TLabel", wraplength=500, justify="left")
+    runner_target_lbl.pack(side="left", fill="x", expand=True)
+
+    # --- Section 4: Graphics, Hardware & DXVK ---
+    hw_frm = ttk.LabelFrame(content, padding=8)
+    hw_frm.pack(fill="x", pady=4)
+
+    hw_top = ttk.Frame(hw_frm)
+    hw_top.pack(fill="x", pady=(0, 4))
+    hw_refresh_btn = ttk.Button(hw_top)
+    hw_refresh_btn.pack(side="right")
+
+    hw_info = ttk.Frame(hw_frm, relief="groove", borderwidth=1, padding=6)
+    hw_info.pack(fill="x", pady=(0, 6))
+    hw_info.columnconfigure(1, weight=1)
+
+    hw_gpus_k = ttk.Label(hw_info)
+    hw_gpus_v = ttk.Label(hw_info, wraplength=540, justify="left")
+    hw_vk_k = ttk.Label(hw_info)
+    hw_vk_v = ttk.Label(hw_info, wraplength=540, justify="left")
+    hw_dxvk_k = ttk.Label(hw_info)
+    hw_dxvk_v = ttk.Label(hw_info, wraplength=540, justify="left")
+
+    hw_gpus_k.grid(row=0, column=0, sticky="nw", padx=(0, 10), pady=2)
+    hw_gpus_v.grid(row=0, column=1, sticky="nw", pady=2)
+    hw_vk_k.grid(row=1, column=0, sticky="nw", padx=(0, 10), pady=2)
+    hw_vk_v.grid(row=1, column=1, sticky="nw", pady=2)
+    hw_dxvk_k.grid(row=2, column=0, sticky="nw", padx=(0, 10), pady=2)
+    hw_dxvk_v.grid(row=2, column=1, sticky="nw", pady=2)
+
+    mode_row = ttk.Frame(hw_frm)
+    mode_row.pack(fill="x", pady=(2, 4))
+    mode_lbl = ttk.Label(mode_row, width=22)
+    mode_lbl.pack(side="left")
+    mode_var = tk.StringVar()
+    mode_combo = ttk.Combobox(mode_row, textvariable=mode_var, state="readonly")
+    mode_combo.pack(side="left", fill="x", expand=True, padx=4)
+
     auto_dxvk_var = tk.BooleanVar(value=True)
     hud_var = tk.BooleanVar(value=init_hud)
+    auto_dxvk_chk = ttk.Checkbutton(hw_frm, variable=auto_dxvk_var)
+    auto_dxvk_chk.pack(anchor="w")
+    hud_chk = ttk.Checkbutton(hw_frm, variable=hud_var)
+    hud_chk.pack(anchor="w")
+
+    # --- Section 5: Shortcuts ---
+    sc_frm = ttk.LabelFrame(content, padding=8)
+    sc_frm.pack(fill="x", pady=4)
     sc_desk_var = tk.BooleanVar(value=True)
     sc_menu_var = tk.BooleanVar(value=True)
-    mode_var = tk.StringVar(value="auto")
+    sc_desktop_chk = ttk.Checkbutton(sc_frm, variable=sc_desk_var)
+    sc_desktop_chk.pack(anchor="w")
+    sc_menu_chk = ttk.Checkbutton(sc_frm, variable=sc_menu_var)
+    sc_menu_chk.pack(anchor="w")
 
-    ttk.Checkbutton(o_frm, text=t("runner_auto_chk"), variable=auto_runner_var).pack(anchor="w")
-    ttk.Checkbutton(o_frm, text=t("auto_dxvk_chk"), variable=auto_dxvk_var).pack(anchor="w")
-    ttk.Checkbutton(o_frm, text=t("hud_chk"), variable=hud_var).pack(anchor="w")
-    ttk.Checkbutton(o_frm, text=t("shortcut_desktop_chk"), variable=sc_desk_var).pack(anchor="w")
-    ttk.Checkbutton(o_frm, text=t("shortcut_menu_chk"), variable=sc_menu_var).pack(anchor="w")
-
-    # Log & status
-    log_box = scrolledtext.ScrolledText(frm, height=12, state="disabled")
-    log_box.pack(fill="both", expand=True, pady=6)
-    prog = ttk.Progressbar(frm, maximum=100)
+    # --- Bottom fixed area: Log, Progress, Status & Action Buttons ---
+    log_box = scrolledtext.ScrolledText(outer, height=8, state="disabled", font=("Monospace", 9))
+    log_box.pack(fill="x", pady=(4, 4))
+    prog = ttk.Progressbar(outer, maximum=100)
     prog.pack(fill="x", pady=2)
-    status_var = tk.StringVar(value=t("status_ready"))
-    ttk.Label(frm, textvariable=status_var).pack(anchor="w", pady=2)
+    status_var = tk.StringVar(value="")
+    ttk.Label(outer, textvariable=status_var).pack(anchor="w", pady=2)
+
+    btns = ttk.Frame(outer)
+    btns.pack(fill="x", pady=(4, 0))
+    btn_install = ttk.Button(btns)
+    btn_apply_hw = ttk.Button(btns)
+    btn_shortcut = ttk.Button(btns)
+    btn_mods = ttk.Button(btns)
+    btn_play = ttk.Button(btns)
+    for b in (btn_install, btn_apply_hw, btn_shortcut, btn_mods, btn_play):
+        b.pack(side="left", padx=3)
+
+    action_buttons = [
+        btn_install,
+        btn_apply_hw,
+        btn_shortcut,
+        runner_install_btn,
+        inv_btn,
+        update_check_btn,
+        upd_btn,
+    ]
+
+    # --- Helpers ---
+    def _game_dir() -> pathlib.Path:
+        return pathlib.Path(dir_var.get().strip() or "~/ARES35-Online").expanduser().resolve()
+
+    def _ps1_path() -> Optional[pathlib.Path]:
+        ps1_str = ps1_var.get().strip()
+        if ps1_str:
+            p = pathlib.Path(ps1_str).expanduser().resolve()
+            if p.is_file():
+                return p
+        return None
+
+    def _selected_runner_path() -> Optional[str]:
+        idx = runner_combo.current()
+        r_vals = state["runner_values"]
+        if isinstance(r_vals, list) and 0 <= idx < len(r_vals):
+            return str(r_vals[idx]) or None
+        return None
+
+    def _selected_mode() -> str:
+        idx = mode_combo.current()
+        m_codes = state["mode_codes"]
+        if isinstance(m_codes, list) and 0 <= idx < len(m_codes):
+            return str(m_codes[idx])
+        return "auto"
 
     def append_log(line: str) -> None:
         log_box.configure(state="normal")
@@ -1533,115 +1780,350 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
         log_box.see("end")
         log_box.configure(state="disabled")
 
+    def _set_busy(busy: bool, text: str = "") -> None:
+        state["busy"] = busy
+        tk_state = "disabled" if busy else "normal"
+        for b in action_buttons:
+            b.configure(state=tk_state)
+        if text:
+            status_var.set(text)
+
+    def _update_path_warning(*_args: object) -> None:
+        n = len(str(_game_dir()))
+        if n > 45:
+            path_warn_lbl.configure(text=i18n.t("path_len_warn", n=n), style="Warn.TLabel")
+        else:
+            path_warn_lbl.configure(text=i18n.t("path_len_ok", n=n), style="Ok.TLabel")
+
+    def _refresh_runners() -> None:
+        prev_idx = runner_combo.current()
+        runners = ctrl.list_runners()
+        labels = [i18n.t("runner_auto_opt")]
+        values = [""]
+        for name, path, kind in runners:
+            labels.append(f"[{kind}] {name}  ({path})")
+            values.append(str(path))
+        state["runners"] = runners
+        state["runner_values"] = values
+        runner_combo.configure(values=labels)
+        if 0 <= prev_idx < len(labels):
+            runner_combo.current(prev_idx)
+        else:
+            runner_combo.current(0)
+
+    def _refresh_hardware() -> None:
+        info = ctrl.inspect_hardware(_game_dir())
+        gpus = info["gpus"]
+        target = info["target_gpu"]
+        if gpus:
+            lines = []
+            for g in gpus:
+                role = "iGPU" if g.is_igpu else "dGPU"
+                mark = " ★" if target is not None and g.card == target.card else ""
+                lines.append(f"{g.name} ({role}){mark}")
+            hw_gpus_v.configure(text="\n".join(lines))
+        else:
+            hw_gpus_v.configure(text=i18n.t("hw_none"))
+        icd = info["icd"]
+        if icd is not None:
+            hw_vk_v.configure(text=f"{icd.path} (API {icd.api_version or '?'})")
+        else:
+            hw_vk_v.configure(text=i18n.t("hw_none"))
+        hw_dxvk_v.configure(text=i18n.t("hw_dxvk_yes") if info["dxvk_present"] else i18n.t("hw_dxvk_no"))
+
+    def _toggle_invite() -> None:
+        is_open = not bool(state["invite_open"])
+        state["invite_open"] = is_open
+        if is_open:
+            inv_panel.pack(fill="x", pady=(2, 2))
+        else:
+            inv_panel.pack_forget()
+        prefix = "▼ " if is_open else "▶ "
+        invite_toggle_btn.configure(text=prefix + i18n.t("invite_expander"))
+
+    def _apply_texts() -> None:
+        t = i18n.t
+        root.title(t("app_title"))
+        title_lbl.configure(text=f"{t('app_title')}  v{ctrl.script_version()}")
+        sub_lbl.configure(text=t("app_subtitle"))
+        update_check_btn.configure(text=t("update_check_btn"))
+        lang_lbl.configure(text=t("lang_label"))
+
+        updated_ver = str(state["updated_to_version"] or "")
+        upd_info = state["update_info"] if isinstance(state["update_info"], dict) else None
+        if updated_ver:
+            upd_lbl_var.set(t("update_done_banner", ver=updated_ver))
+            upd_btn.configure(text=t("update_restart_btn"))
+        elif upd_info and upd_info.get("update_available"):
+            upd_lbl_var.set(
+                t(
+                    "update_available_banner",
+                    latest=str(upd_info.get("latest") or ""),
+                    current=str(upd_info.get("current") or ctrl.script_version()),
+                )
+            )
+            upd_btn.configure(text=t("update_now_btn"))
+        else:
+            upd_btn.configure(text=t("update_now_btn"))
+
+        p_frm.configure(text=t("sec_paths"))
+        game_dir_lbl.configure(text=t("game_dir_label"))
+        game_dir_btn.configure(text=t("browse_btn"))
+        ps1_lbl.configure(text=t("launcher_ps1_label"))
+        ps1_btn.configure(text=t("browse_btn"))
+
+        a_frm.configure(text=t("sec_account"))
+        email_lbl.configure(text=t("email_label"))
+        pw_lbl.configure(text=t("password_label"))
+        prefix = "▼ " if state["invite_open"] else "▶ "
+        invite_toggle_btn.configure(text=prefix + t("invite_expander"))
+        inv_code_lbl.configure(text=t("invite_code_label"))
+        inv_pw2_lbl.configure(text=t("invite_pw2_label"))
+        inv_btn.configure(text=t("invite_btn"))
+
+        r_frm.configure(text=t("sec_runner"))
+        runner_lbl.configure(text=t("runner_label"))
+        runner_refresh_btn.configure(text=t("runner_refresh_btn"))
+        runner_auto_chk.configure(text=t("runner_auto_chk"))
+        runner_install_btn.configure(text=t("runner_install_btn"))
+        runner_target_lbl.configure(
+            text=t("runner_target_info", path=str(ctrl.default_runner_install_target()))
+        )
+
+        hw_frm.configure(text=t("sec_hardware"))
+        hw_refresh_btn.configure(text=t("hw_refresh_btn"))
+        hw_gpus_k.configure(text=t("hw_gpus_label"))
+        hw_vk_k.configure(text=t("hw_vulkan_label"))
+        hw_dxvk_k.configure(text=t("hw_dxvk_label"))
+        mode_lbl.configure(text=t("mode_label"))
+        prev_mode = mode_combo.current()
+        mode_labels = [t("mode_auto"), t("mode_dxvk"), t("mode_wined3d")]
+        mode_combo.configure(values=mode_labels)
+        mode_combo.current(prev_mode if 0 <= prev_mode < len(mode_labels) else 0)
+        auto_dxvk_chk.configure(text=t("auto_dxvk_chk"))
+        hud_chk.configure(text=t("hud_chk"))
+
+        sc_frm.configure(text=t("sec_shortcuts"))
+        sc_desktop_chk.configure(text=t("shortcut_desktop_chk"))
+        sc_menu_chk.configure(text=t("shortcut_menu_chk"))
+
+        btn_install.configure(text=t("btn_install"))
+        btn_apply_hw.configure(text=t("btn_apply_hw"))
+        btn_shortcut.configure(text=t("btn_create_shortcut"))
+        btn_mods.configure(text=t("btn_mods"))
+        btn_play.configure(text=t("btn_play"))
+        if not state["busy"]:
+            status_var.set(t("status_ready"))
+        _update_path_warning()
+        _refresh_runners()
+        _refresh_hardware()
+
+    def _on_lang_selected(_evt: object) -> None:
+        idx = lang_combo.current()
+        codes = state["lang_codes"]
+        if isinstance(codes, list) and 0 <= idx < len(codes):
+            i18n.set_language(str(codes[idx]))
+            _apply_texts()
+
     def run_bg(step: str, fn: Callable[[Callable[[str], None], Callable[[float, str], None]], None]) -> None:
-        status_var.set(t("status_running", step=step))
+        if state["busy"]:
+            return
+        _set_busy(True, i18n.t("status_running", step=step))
+        prog.configure(value=5)
+
         def _t() -> None:
             try:
                 fn(
                     lambda l: root.after(0, append_log, l),
-                    lambda f, m: root.after(0, lambda: (prog.configure(value=f * 100), status_var.set(m))),
+                    lambda f, m: root.after(
+                        0, lambda f=f, m=m: (prog.configure(value=max(0.0, min(100.0, f * 100.0))), status_var.set(m))
+                    ),
                 )
-                root.after(0, lambda: (prog.configure(value=100), status_var.set(t("status_done", step=step))))
+
+                def _ok() -> None:
+                    prog.configure(value=100)
+                    _set_busy(False, i18n.t("status_done", step=step))
+                    _refresh_runners()
+                    _refresh_hardware()
+
+                root.after(0, _ok)
             except Exception as exc:
-                root.after(0, lambda: (append_log(f"[ERROR] {exc}"), status_var.set(t("status_error", err=str(exc)))))
+                err_str = str(exc)
+
+                def _fail() -> None:
+                    append_log(f"[ERROR] {err_str}")
+                    prog.configure(value=0)
+                    _set_busy(False, i18n.t("status_error", err=err_str))
+
+                root.after(0, _fail)
+
         threading.Thread(target=_t, daemon=True).start()
 
-    btns = ttk.Frame(frm)
-    btns.pack(fill="x", pady=6)
-    ttk.Button(
-        btns,
-        text=t("btn_install"),
-        command=lambda: run_bg(
-            t("step_install_all"),
+    # --- Actions ---
+    def _pick_dir() -> None:
+        chosen = _native_pick_dir(i18n.t("dialog_choose_dir"), dir_var.get())
+        if chosen:
+            dir_var.set(chosen)
+            _refresh_hardware()
+
+    def _pick_ps1() -> None:
+        chosen = _native_pick_ps1(i18n.t("dialog_choose_ps1"), str(_game_dir().parent))
+        if chosen:
+            ps1_var.set(chosen)
+
+    def _on_full_install() -> None:
+        ps1_path = _ps1_path()
+        if ps1_path is None:
+            status_var.set(i18n.t("err_need_ps1"))
+            return
+        email = email_var.get().strip()
+        pw = pw_var.get()
+        if not email or not pw:
+            status_var.set(i18n.t("err_need_creds"))
+            return
+        install_dir = _game_dir()
+        explicit_runner = _selected_runner_path()
+        auto_runner = auto_runner_var.get()
+        mode = _selected_mode()
+        auto_dxvk = auto_dxvk_var.get()
+        hud = hud_var.get()
+        sc_desk = sc_desk_var.get()
+        sc_menu = sc_menu_var.get()
+        run_bg(
+            i18n.t("step_install_all"),
             lambda log_cb, prog_cb: ctrl.run_full_install(
-                install_dir=pathlib.Path(dir_var.get()).expanduser().resolve(),
-                ps1_path=pathlib.Path(ps1_var.get()).expanduser().resolve(),
-                email=email_var.get().strip(),
-                password=pw_var.get(),
-                explicit_runner=None,
-                auto_runner=auto_runner_var.get(),
-                mode=mode_var.get(),
-                auto_dxvk=auto_dxvk_var.get(),
-                hud=hud_var.get(),
-                create_desktop=sc_desk_var.get(),
-                create_menu=sc_menu_var.get(),
+                install_dir=install_dir,
+                ps1_path=ps1_path,
+                email=email,
+                password=pw,
+                explicit_runner=explicit_runner,
+                auto_runner=auto_runner,
+                mode=mode,
+                auto_dxvk=auto_dxvk,
+                hud=hud,
+                create_desktop=sc_desk,
+                create_menu=sc_menu,
                 emit_log=log_cb,
                 emit_progress=prog_cb,
             ),
-        ),
-    ).pack(side="left", padx=3)
-    ttk.Button(
-        btns,
-        text=t("btn_apply_hw"),
-        command=lambda: run_bg(
-            t("step_hw_only"),
-            lambda log_cb, prog_cb: ctrl.apply_hardware_and_dxvk(
-                install_dir=pathlib.Path(dir_var.get()).expanduser().resolve(),
-                ps1_path=pathlib.Path(ps1_var.get()).expanduser().resolve() if ps1_var.get().strip() else None,
-                runner_path=None,
-                mode=mode_var.get(),
-                auto_dxvk=auto_dxvk_var.get(),
-                hud=hud_var.get(),
+        )
+
+    def _on_apply_hw() -> None:
+        install_dir = _game_dir()
+        ps1_path = _ps1_path()
+        sel_runner = _selected_runner_path()
+        runner_path = pathlib.Path(sel_runner) if sel_runner else None
+        mode = _selected_mode()
+        auto_dxvk = auto_dxvk_var.get()
+        hud = hud_var.get()
+
+        def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+            prog_cb(0.3, i18n.t("step_hw_only"))
+            ctrl.apply_hardware_and_dxvk(
+                install_dir=install_dir,
+                ps1_path=ps1_path,
+                runner_path=runner_path,
+                mode=mode,
+                auto_dxvk=auto_dxvk,
+                hud=hud,
                 emit_log=log_cb,
-            ),
-        ),
-    ).pack(side="left", padx=3)
-    ttk.Button(
-        btns,
-        text=t("btn_mods"),
-        command=lambda: ctrl.launch_mod_manager(pathlib.Path(dir_var.get()).expanduser().resolve()),
-    ).pack(side="left", padx=3)
-    ttk.Button(
-        btns,
-        text=t("btn_play"),
-        command=lambda: ctrl.launch_game(
-            pathlib.Path(dir_var.get()).expanduser().resolve(),
-            pathlib.Path(ps1_var.get()).expanduser().resolve() if ps1_var.get().strip() else None,
-        ),
-    ).pack(side="left", padx=3)
+            )
+            prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_hw_only")))
+
+        run_bg(i18n.t("step_hw_only"), _job)
+
+    def _on_install_runner() -> None:
+        def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+            prog_cb(0.25, i18n.t("step_runner"))
+            ctrl.install_runner_only(force=True, emit_log=log_cb)
+            prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_runner")))
+
+        run_bg(i18n.t("step_runner"), _job)
+
+    def _on_redeem_invite() -> None:
+        ps1_path = _ps1_path()
+        if ps1_path is None:
+            status_var.set(i18n.t("err_need_ps1"))
+            return
+        code = inv_code_var.get().strip()
+        email = email_var.get().strip()
+        pw1 = pw_var.get()
+        pw2 = inv_pw2_var.get()
+        if not code or not email or not pw1:
+            status_var.set(i18n.t("err_need_invite"))
+            return
+        if pw1 != pw2:
+            status_var.set(i18n.t("err_pw_mismatch"))
+            return
+
+        def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+            prog_cb(0.4, i18n.t("step_invite"))
+            ok, msg = ctrl.redeem_invite(ps1_path, code, email, pw1, log_cb)
+            log_cb(msg)
+            if not ok:
+                raise RuntimeError(msg)
+
+        run_bg(i18n.t("step_invite"), _job)
+
+    def _on_create_shortcut() -> None:
+        desk = sc_desk_var.get()
+        menu = sc_menu_var.get()
+        if not desk and not menu:
+            status_var.set(i18n.t("shortcut_none_selected"))
+            return
+        paths = create_desktop_shortcuts(
+            _game_dir(),
+            create_desktop=desk,
+            create_menu=menu,
+            ps1_path=_ps1_path(),
+        )
+        joined = ", ".join(str(p) for p in paths)
+        append_log(i18n.t("shortcut_created", paths=joined))
+        status_var.set(i18n.t("shortcut_created", paths=joined))
 
     def _do_tk_self_update() -> None:
         def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
-            prog_cb(0.25, t("step_self_update"))
+            prog_cb(0.25, i18n.t("step_self_update"))
             res = ctrl.run_self_update(
-                upd_state["info"] if isinstance(upd_state.get("info"), dict) else None,
+                state["update_info"] if isinstance(state.get("update_info"), dict) else None,
                 emit_log=log_cb,
             )
             if res.get("updated"):
                 new_ver = str(res.get("to_version") or "")
+                state["updated_to_version"] = new_ver
                 root.after(0, lambda: (
-                    upd_lbl_var.set(t("update_done_banner", ver=new_ver)),
-                    upd_btn.configure(text=t("update_restart_btn"), command=ctrl.restart_self),
+                    upd_lbl_var.set(i18n.t("update_done_banner", ver=new_ver)),
+                    upd_btn.configure(text=i18n.t("update_restart_btn"), command=ctrl.restart_self),
                 ))
-            prog_cb(1.0, t("status_done", step=t("step_self_update")))
+            prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_self_update")))
 
-        run_bg(t("step_self_update"), _job)
-
-    upd_btn.configure(command=_do_tk_self_update)
+        run_bg(i18n.t("step_self_update"), _job)
 
     def _check_tk_updates(silent: bool = True) -> None:
         if not silent:
-            status_var.set(t("update_checking"))
+            status_var.set(i18n.t("update_checking"))
 
         def _w() -> None:
             info = ctrl.check_script_update()
-            upd_state["info"] = info
+            state["update_info"] = info
 
             def _apply() -> None:
                 if info.get("update_available"):
                     upd_lbl_var.set(
-                        t(
+                        i18n.t(
                             "update_available_banner",
                             latest=str(info.get("latest") or ""),
                             current=str(info.get("current") or ctrl.script_version()),
                         )
                     )
-                    upd_frame.pack(fill="x", pady=(0, 6), before=p_frm)
+                    upd_btn.configure(text=i18n.t("update_now_btn"), command=_do_tk_self_update)
+                    if not upd_frame.winfo_ismapped():
+                        upd_frame.pack(fill="x", pady=(0, 4), before=scroll_wrap)
                     if not silent:
                         status_var.set(upd_lbl_var.get())
                 elif not silent:
                     err = str(info.get("error") or "")
-                    msg = err or t("update_uptodate", ver=str(info.get("current") or ctrl.script_version()))
+                    msg = err or i18n.t("update_uptodate", ver=str(info.get("current") or ctrl.script_version()))
                     append_log(msg)
                     status_var.set(msg)
 
@@ -1649,7 +2131,25 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
 
         threading.Thread(target=_w, daemon=True).start()
 
-    ttk.Button(btns, text=t("update_check_btn"), command=lambda: _check_tk_updates(silent=False)).pack(side="right", padx=3)
+    # --- Wire events & initial load ---
+    dir_var.trace_add("write", _update_path_warning)
+    lang_combo.bind("<<ComboboxSelected>>", _on_lang_selected)
+    game_dir_btn.configure(command=_pick_dir)
+    ps1_btn.configure(command=_pick_ps1)
+    invite_toggle_btn.configure(command=_toggle_invite)
+    inv_btn.configure(command=_on_redeem_invite)
+    runner_refresh_btn.configure(command=_refresh_runners)
+    runner_install_btn.configure(command=_on_install_runner)
+    hw_refresh_btn.configure(command=_refresh_hardware)
+    btn_install.configure(command=_on_full_install)
+    btn_apply_hw.configure(command=_on_apply_hw)
+    btn_shortcut.configure(command=_on_create_shortcut)
+    btn_mods.configure(command=lambda: ctrl.launch_mod_manager(_game_dir()))
+    btn_play.configure(command=lambda: ctrl.launch_game(_game_dir(), _ps1_path()))
+    upd_btn.configure(command=_do_tk_self_update)
+    update_check_btn.configure(command=lambda: _check_tk_updates(silent=False))
+
+    _apply_texts()
     _check_tk_updates(silent=True)
 
     root.mainloop()
