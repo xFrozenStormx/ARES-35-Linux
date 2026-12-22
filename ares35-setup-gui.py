@@ -621,14 +621,14 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher, "SCRIPT_VERSION", "1.4.0"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.4.1"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
         DE: Prüft über GitHub Releases, ob eine neuere Skriptversion verfügbar ist.
         EN: Check GitHub Releases for a newer script version.
         """
-        return dict(self.launcher.check_for_script_update(timeout=5.0))
+        return dict(self.launcher_mod.check_for_script_update(timeout=5.0))
 
     def run_self_update(
         self,
@@ -642,7 +642,7 @@ class SetupController:
         holder: Dict[str, object] = {}
 
         def _work() -> None:
-            res = self.launcher.self_update_scripts(force=False, check_info=check_info)
+            res = self.launcher_mod.self_update_scripts(force=False, check_info=check_info)
             holder.update(res)
 
         self._run_captured(emit_log, _work)
