@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 
@@ -683,7 +684,7 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.4.3"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.0"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
@@ -1513,17 +1514,21 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
 #     kdialog/zenity pickers for distros without GTK 4 bindings such as Pop!_OS)
 # ---------------------------------------------------------------------------
 
-def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> int:
+def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> Optional[int]:
     """
     DE: Startet die vollständige Tkinter-Oberfläche als Fallback, wenn GTK 4 nicht
         verfügbar ist (alle 5 Sektionen, Sprachwechsel, Runner, Hardware, Invite & Updates).
+        Gibt None zurück, falls Tkinter auf dem System fehlt (z. B. SteamOS).
     EN: Launch the full-featured Tkinter UI fallback when GTK 4 is unavailable
         (all 5 sections, language switcher, runner, hardware, invite & updates).
+        Returns None if Tkinter is unavailable on the system (e.g. SteamOS).
     """
-    import tkinter as tk
-    from tkinter import scrolledtext, ttk
-
-    root = tk.Tk()
+    try:
+        import tkinter as tk
+        from tkinter import scrolledtext, ttk
+        root = tk.Tk()
+    except Exception:
+        return None
     root.geometry("860x820")
     root.minsize(720, 620)
 
@@ -2237,13 +2242,854 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
     return 0
 
 
+# ---------------------------------------------------------------------------
+# DE: 3. Fallback – Browser-App-Mode Setup-GUI (für SteamOS / Steam Deck ohne
+#     GTK 4 & Tkinter; volle Funktionsparität über lokalen HTTP-Server + kdialog)
+# EN: 3rd fallback - Browser App-Mode Setup UI (for SteamOS / Steam Deck without
+#     GTK 4 & Tkinter; full feature parity via local HTTP server + kdialog)
+# ---------------------------------------------------------------------------
+
+def _build_web_gui_html(token: str) -> str:
+    """
+    DE: Erzeugt die eigenständige dunkle HTML/CSS/JS-Oberfläche für die Browser-Setup-GUI.
+    EN: Build the self-contained dark HTML/CSS/JS interface for the Browser Setup UI.
+    """
+    tok_js = json.dumps(token)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ARES-35 Linux – Setup &amp; Management</title>
+<style>
+  :root {{
+    --bg: #0c1219; --card: #131c27; --border: #233245; --text: #e6edf5;
+    --muted: #8ea1b5; --accent: #38bdf8; --accent2: #0284c7;
+    --warn: #f59e0b; --ok: #22c55e; --err: #ef4444;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 14px; line-height: 1.4;
+  }}
+  .wrap {{ max-width: 960px; margin: 0 auto; padding: 14px 16px 20px; }}
+  .hdr {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }}
+  .hdr h1 {{ margin: 0; font-size: 19px; color: #f8fafc; }}
+  .hdr .sub {{ color: var(--muted); font-size: 12.5px; margin-top: 2px; }}
+  .hdr-right {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+  .banner {{
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    background: #10253a; border: 1px solid var(--accent); border-radius: 8px;
+    padding: 8px 12px; margin-bottom: 10px;
+  }}
+  .banner.show {{ display: flex; }}
+  .card {{
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 14px; margin-bottom: 10px;
+  }}
+  .card h2 {{
+    margin: 0 0 8px; font-size: 13.5px; text-transform: uppercase;
+    letter-spacing: .04em; color: var(--accent); display: flex;
+    justify-content: space-between; align-items: center;
+  }}
+  .row {{ display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }}
+  .row label.k {{ width: 190px; flex-shrink: 0; color: #cbd5e1; font-size: 13px; }}
+  input[type=text], input[type=password], select {{
+    flex: 1; min-width: 0; background: #0a1017; color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 13px;
+  }}
+  input:focus, select:focus {{ outline: none; border-color: var(--accent); }}
+  button {{
+    background: #1b2838; color: var(--text); border: 1px solid #2e4259;
+    border-radius: 6px; padding: 7px 12px; font-size: 13px; cursor: pointer;
+    white-space: nowrap;
+  }}
+  button:hover:not(:disabled) {{ background: #24364b; border-color: var(--accent); }}
+  button.primary {{ background: var(--accent2); border-color: var(--accent); color: #fff; font-weight: 600; }}
+  button.primary:hover:not(:disabled) {{ background: #0369a1; }}
+  button:disabled {{ opacity: 0.45; cursor: not-allowed; }}
+  .chk {{ display: flex; align-items: center; gap: 8px; margin: 5px 0; cursor: pointer; font-size: 13px; }}
+  .chk input {{ width: 16px; height: 16px; accent-color: var(--accent); }}
+  .hint {{ font-size: 12px; margin: 2px 0 6px 198px; color: var(--muted); }}
+  .hint.ok {{ color: var(--ok); }}
+  .hint.warn {{ color: var(--warn); }}
+  .hw-grid {{
+    display: grid; grid-template-columns: 190px 1fr; gap: 4px 10px;
+    background: #0a1017; border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; margin-bottom: 8px; font-size: 12.5px;
+  }}
+  .hw-grid .hk {{ color: var(--muted); }}
+  .hw-grid .hv {{ white-space: pre-wrap; word-break: break-word; }}
+  details {{ margin-top: 6px; }}
+  details summary {{ cursor: pointer; color: var(--accent); font-size: 13px; user-select: none; }}
+  .inv-box {{ padding: 8px 0 2px 10px; }}
+  #logBox {{
+    width: 100%; height: 150px; background: #070b10; color: #cbd5e1;
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    overflow-y: auto; white-space: pre-wrap; margin-bottom: 8px;
+  }}
+  .prog-wrap {{ width: 100%; height: 10px; background: #0a1017; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-bottom: 6px; }}
+  .prog-bar {{ height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent2), var(--accent)); transition: width .2s; }}
+  .status {{ font-size: 12.5px; color: #cbd5e1; margin-bottom: 8px; min-height: 18px; }}
+  .actions {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+  @media (max-width: 720px) {{
+    .row {{ flex-direction: column; align-items: stretch; }}
+    .row label.k {{ width: auto; }}
+    .hint {{ margin-left: 0; }}
+    .hw-grid {{ grid-template-columns: 1fr; }}
+  }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <h1 id="appTitle">ARES-35 Linux</h1>
+      <div class="sub" id="appSub"></div>
+    </div>
+    <div class="hdr-right">
+      <button id="btnCheckUpd" type="button"></button>
+      <label for="langSel" id="lblLang" style="color:var(--muted);font-size:12.5px;"></label>
+      <select id="langSel" style="flex:0 0 auto;width:auto;"></select>
+    </div>
+  </div>
+
+  <div id="updBanner" class="banner">
+    <span id="updBannerTxt"></span>
+    <button id="btnUpdAction" class="primary" type="button"></button>
+  </div>
+
+  <div class="card">
+    <h2 id="secPaths"></h2>
+    <div class="row">
+      <label class="k" id="lblGameDir"></label>
+      <input id="inDir" type="text" />
+      <button id="btnPickDir" type="button"></button>
+    </div>
+    <div id="pathWarn" class="hint"></div>
+    <div class="row">
+      <label class="k" id="lblPs1"></label>
+      <input id="inPs1" type="text" />
+      <button id="btnPickPs1" type="button"></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 id="secAccount"></h2>
+    <div class="row">
+      <label class="k" id="lblEmail"></label>
+      <input id="inEmail" type="text" />
+    </div>
+    <div class="row">
+      <label class="k" id="lblPw"></label>
+      <input id="inPw" type="password" />
+      <button id="btnPwEye" type="button" title="Show/Hide">👁</button>
+    </div>
+    <details id="invDetails">
+      <summary id="lblInvExp"></summary>
+      <div class="inv-box">
+        <div class="row"><label class="k" id="lblInvCode"></label><input id="inInvCode" type="text" /></div>
+        <div class="row"><label class="k" id="lblInvPw2"></label><input id="inInvPw2" type="password" /></div>
+        <button id="btnRedeem" type="button"></button>
+      </div>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2 id="secRunner"></h2>
+    <div class="row">
+      <label class="k" id="lblRunner"></label>
+      <select id="selRunner"></select>
+      <button id="btnRefreshRunners" type="button"></button>
+    </div>
+    <label class="chk"><input id="chkAutoRunner" type="checkbox" checked /> <span id="lblAutoRunner"></span></label>
+    <div class="row" style="margin-top:6px;">
+      <button id="btnInstallRunner" type="button"></button>
+      <span id="lblRunnerTarget" style="font-size:12px;color:var(--muted);"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span id="secHw"></span><button id="btnRefreshHw" type="button" style="font-size:12px;padding:4px 9px;"></button></h2>
+    <div class="hw-grid">
+      <div class="hk" id="lblHwGpus"></div><div class="hv" id="valHwGpus"></div>
+      <div class="hk" id="lblHwVk"></div><div class="hv" id="valHwVk"></div>
+      <div class="hk" id="lblHwDxvk"></div><div class="hv" id="valHwDxvk"></div>
+    </div>
+    <div class="row">
+      <label class="k" id="lblMode"></label>
+      <select id="selMode"></select>
+    </div>
+    <label class="chk"><input id="chkAutoDxvk" type="checkbox" checked /> <span id="lblAutoDxvk"></span></label>
+    <label class="chk"><input id="chkHud" type="checkbox" /> <span id="lblHud"></span></label>
+  </div>
+
+  <div class="card">
+    <h2 id="secShortcuts"></h2>
+    <label class="chk"><input id="chkScDesk" type="checkbox" checked /> <span id="lblScDesk"></span></label>
+    <label class="chk"><input id="chkScMenu" type="checkbox" checked /> <span id="lblScMenu"></span></label>
+  </div>
+
+  <div class="card">
+    <div id="logBox"></div>
+    <div class="prog-wrap"><div id="progBar" class="prog-bar"></div></div>
+    <div id="statusLbl" class="status"></div>
+    <div class="actions">
+      <button id="btnInstall" class="primary" type="button"></button>
+      <button id="btnApplyHw" type="button"></button>
+      <button id="btnShortcut" type="button"></button>
+      <button id="btnMods" type="button"></button>
+      <button id="btnPlay" class="primary" type="button"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+const TOKEN = {tok_js};
+let S = {{}};
+let logCursor = 0;
+let initialized = false;
+let modeCodes = ['auto', 'dxvk', 'wined3d'];
+
+async function api(path, body) {{
+  const opts = {{
+    method: body !== undefined ? 'POST' : 'GET',
+    headers: {{ 'X-A35-Token': TOKEN, 'Content-Type': 'application/json' }}
+  }};
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const res = await fetch(path + (path.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN), opts);
+  return await res.json();
+}}
+
+const $ = (id) => document.getElementById(id);
+
+function updatePathWarn() {{
+  const p = ($('inDir').value || '').trim();
+  const n = p.length;
+  const el = $('pathWarn');
+  if (n > 45) {{
+    el.textContent = (S.path_len_warn || '').replace('{{n}}', n);
+    el.className = 'hint warn';
+  }} else {{
+    el.textContent = (S.path_len_ok || '').replace('{{n}}', n);
+    el.className = 'hint ok';
+  }}
+}}
+
+function applyState(st) {{
+  S = st.strings || S;
+  document.title = S.app_title || 'ARES-35 Linux';
+  $('appTitle').textContent = (S.app_title || 'ARES-35 Linux') + '  v' + (st.version || '');
+  $('appSub').textContent = S.app_subtitle || '';
+  $('btnCheckUpd').textContent = S.update_check_btn || 'Check Updates';
+  $('lblLang').textContent = S.lang_label || 'Language:';
+
+  if (!initialized || $('langSel').options.length !== (st.languages || []).length) {{
+    $('langSel').innerHTML = '';
+    for (const [code, name] of (st.languages || [])) {{
+      const o = document.createElement('option');
+      o.value = code; o.textContent = name;
+      if (code === st.lang) o.selected = true;
+      $('langSel').appendChild(o);
+    }}
+  }} else {{
+    $('langSel').value = st.lang;
+  }}
+
+  $('secPaths').textContent = S.sec_paths || '';
+  $('lblGameDir').textContent = S.game_dir_label || '';
+  $('btnPickDir').textContent = S.browse_btn || 'Browse...';
+  $('lblPs1').textContent = S.launcher_ps1_label || '';
+  $('btnPickPs1').textContent = S.browse_btn || 'Browse...';
+
+  $('secAccount').textContent = S.sec_account || '';
+  $('lblEmail').textContent = S.email_label || '';
+  $('lblPw').textContent = S.password_label || '';
+  $('inPw').placeholder = S.password_hint || '';
+  $('lblInvExp').textContent = S.invite_expander || '';
+  $('lblInvCode').textContent = S.invite_code_label || '';
+  $('lblInvPw2').textContent = S.invite_pw2_label || '';
+  $('btnRedeem').textContent = S.invite_btn || '';
+
+  $('secRunner').textContent = S.sec_runner || '';
+  $('lblRunner').textContent = S.runner_label || '';
+  $('btnRefreshRunners').textContent = S.runner_refresh_btn || '';
+  $('lblAutoRunner').textContent = S.runner_auto_chk || '';
+  $('btnInstallRunner').textContent = S.runner_install_btn || '';
+  $('lblRunnerTarget').textContent = (S.runner_target_info || '').replace('{{path}}', st.runner_target || '');
+
+  $('secHw').textContent = S.sec_hardware || '';
+  $('btnRefreshHw').textContent = S.hw_refresh_btn || '';
+  $('lblHwGpus').textContent = S.hw_gpus_label || '';
+  $('lblHwVk').textContent = S.hw_vulkan_label || '';
+  $('lblHwDxvk').textContent = S.hw_dxvk_label || '';
+  $('valHwGpus').textContent = st.hw_gpus_text || '';
+  $('valHwVk').textContent = st.hw_vk_text || '';
+  $('valHwDxvk').textContent = st.hw_dxvk_text || '';
+  $('lblMode').textContent = S.mode_label || '';
+  const prevMode = $('selMode').value || 'auto';
+  $('selMode').innerHTML = '';
+  const modeLabels = [S.mode_auto || 'Auto', S.mode_dxvk || 'DXVK', S.mode_wined3d || 'WineD3D'];
+  modeCodes.forEach((c, i) => {{
+    const o = document.createElement('option');
+    o.value = c; o.textContent = modeLabels[i];
+    if (c === prevMode) o.selected = true;
+    $('selMode').appendChild(o);
+  }});
+  $('lblAutoDxvk').textContent = S.auto_dxvk_chk || '';
+  $('lblHud').textContent = S.hud_chk || '';
+
+  $('secShortcuts').textContent = S.sec_shortcuts || '';
+  $('lblScDesk').textContent = S.shortcut_desktop_chk || '';
+  $('lblScMenu').textContent = S.shortcut_menu_chk || '';
+
+  $('btnInstall').textContent = S.btn_install || '';
+  $('btnApplyHw').textContent = S.btn_apply_hw || '';
+  $('btnShortcut').textContent = S.btn_create_shortcut || '';
+  $('btnMods').textContent = S.btn_mods || '';
+  $('btnPlay').textContent = S.btn_play || '';
+
+  const prevRunner = $('selRunner').value || '';
+  $('selRunner').innerHTML = '';
+  for (const r of (st.runners || [])) {{
+    const o = document.createElement('option');
+    o.value = r.path; o.textContent = r.label;
+    if (r.path === prevRunner) o.selected = true;
+    $('selRunner').appendChild(o);
+  }}
+
+  if (!initialized) {{
+    $('inDir').value = st.game_dir || '';
+    $('inPs1').value = st.launcher_ps1 || '';
+    $('inEmail').value = st.email || '';
+    $('chkHud').checked = !!st.hud;
+    initialized = true;
+  }}
+  updatePathWarn();
+
+  // Update banner
+  if (st.updated_to_version) {{
+    $('updBannerTxt').textContent = (S.update_done_banner || '').replace('{{ver}}', st.updated_to_version);
+    $('btnUpdAction').textContent = S.update_restart_btn || 'Restart';
+    $('btnUpdAction').onclick = async () => {{ await api('/api/restart', {{}}); }};
+    $('updBanner').classList.add('show');
+  }} else if (st.update_info && st.update_info.update_available) {{
+    $('updBannerTxt').textContent = (S.update_available_banner || '')
+      .replace('{{latest}}', st.update_info.latest || '')
+      .replace('{{current}}', st.update_info.current || st.version || '');
+    $('btnUpdAction').textContent = S.update_now_btn || 'Update Now';
+    $('btnUpdAction').onclick = async () => {{ await api('/api/self-update', {{}}); }};
+    $('updBanner').classList.add('show');
+  }}
+
+  // Progress, status & logs
+  $('progBar').style.width = Math.round((st.progress || 0) * 100) + '%';
+  $('statusLbl').textContent = st.status || S.status_ready || '';
+  if (Array.isArray(st.logs) && st.logs.length) {{
+    const box = $('logBox');
+    box.textContent += st.logs.join('\\n') + '\\n';
+    box.scrollTop = box.scrollHeight;
+    logCursor = st.log_next || (logCursor + st.logs.length);
+  }}
+
+  const busy = !!st.busy;
+  for (const id of ['btnInstall', 'btnApplyHw', 'btnShortcut', 'btnInstallRunner', 'btnRedeem', 'btnCheckUpd', 'btnUpdAction']) {{
+    $(id).disabled = busy;
+  }}
+}}
+
+async function poll() {{
+  try {{
+    const st = await api('/api/state?since=' + logCursor + '&dir=' + encodeURIComponent($('inDir').value || ''));
+    applyState(st);
+  }} catch (e) {{}}
+}}
+
+$('inDir').addEventListener('input', updatePathWarn);
+$('langSel').addEventListener('change', async () => {{
+  const st = await api('/api/lang', {{ lang: $('langSel').value }});
+  applyState(st);
+}});
+$('btnPwEye').addEventListener('click', () => {{
+  const show = $('inPw').type === 'password';
+  $('inPw').type = show ? 'text' : 'password';
+  $('inInvPw2').type = show ? 'text' : 'password';
+}});
+$('btnPickDir').addEventListener('click', async () => {{
+  const r = await api('/api/pick-dir', {{ current: $('inDir').value }});
+  if (r.path) {{ $('inDir').value = r.path; updatePathWarn(); await poll(); }}
+}});
+$('btnPickPs1').addEventListener('click', async () => {{
+  const r = await api('/api/pick-ps1', {{ current: $('inDir').value }});
+  if (r.path) {{ $('inPs1').value = r.path; }}
+}});
+$('btnRefreshRunners').addEventListener('click', poll);
+$('btnRefreshHw').addEventListener('click', poll);
+$('btnCheckUpd').addEventListener('click', async () => {{
+  await api('/api/check-updates', {{}});
+  await poll();
+}});
+$('btnInstallRunner').addEventListener('click', async () => {{
+  await api('/api/install-runner', {{}});
+}});
+$('btnRedeem').addEventListener('click', async () => {{
+  await api('/api/redeem-invite', {{
+    ps1: $('inPs1').value, code: $('inInvCode').value,
+    email: $('inEmail').value, pw1: $('inPw').value, pw2: $('inInvPw2').value
+  }});
+  await poll();
+}});
+$('btnInstall').addEventListener('click', async () => {{
+  await api('/api/install', {{
+    dir: $('inDir').value, ps1: $('inPs1').value, email: $('inEmail').value, pw: $('inPw').value,
+    runner: $('selRunner').value, auto_runner: $('chkAutoRunner').checked,
+    mode: $('selMode').value, auto_dxvk: $('chkAutoDxvk').checked, hud: $('chkHud').checked,
+    desk: $('chkScDesk').checked, menu: $('chkScMenu').checked
+  }});
+  await poll();
+}});
+$('btnApplyHw').addEventListener('click', async () => {{
+  await api('/api/apply-hw', {{
+    dir: $('inDir').value, ps1: $('inPs1').value, runner: $('selRunner').value,
+    mode: $('selMode').value, auto_dxvk: $('chkAutoDxvk').checked, hud: $('chkHud').checked
+  }});
+  await poll();
+}});
+$('btnShortcut').addEventListener('click', async () => {{
+  await api('/api/create-shortcut', {{
+    dir: $('inDir').value, ps1: $('inPs1').value,
+    desk: $('chkScDesk').checked, menu: $('chkScMenu').checked
+  }});
+  await poll();
+}});
+$('btnMods').addEventListener('click', async () => {{
+  await api('/api/launch-mods', {{ dir: $('inDir').value }});
+}});
+$('btnPlay').addEventListener('click', async () => {{
+  await api('/api/launch-game', {{ dir: $('inDir').value, ps1: $('inPs1').value }});
+}});
+
+window.addEventListener('pagehide', () => {{
+  try {{
+    navigator.sendBeacon('/api/bye?token=' + encodeURIComponent(TOKEN), JSON.stringify({{
+      dir: $('inDir').value, ps1: $('inPs1').value
+    }}));
+  }} catch (e) {{}}
+}});
+
+poll();
+setInterval(poll, 700);
+</script>
+</body>
+</html>
+"""
+
+
+def run_web_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> int:
+    """
+    DE: Startet die Browser-App-Mode Setup-GUI als 3. Fallback (ideal für Steam Deck / SteamOS
+        ohne GTK 4 und ohne Tkinter). Nutzt ausschließlich Python-Standardbibliothek + Browser.
+    EN: Launch the Browser App-Mode Setup UI as a 3rd fallback (ideal for Steam Deck / SteamOS
+        without GTK 4 or Tkinter). Uses Python standard library + system/Flatpak browser only.
+    """
+    import http.server
+    import secrets
+    import urllib.parse
+
+    token = secrets.token_urlsafe(24)
+    html_bytes = _build_web_gui_html(token).encode("utf-8")
+    existing_cfg = ctrl.load_existing_config(initial_dir)
+    init_ps1 = ctrl.detect_initial_ps1(initial_dir, existing_cfg)
+    init_email = str(existing_cfg.get("last_login") or "")
+    init_hud = bool(isinstance(existing_cfg.get("env"), dict) and existing_cfg["env"].get("DXVK_HUD"))
+
+    lock = threading.Lock()
+    stop_event = threading.Event()
+    logs: List[str] = []
+    state: Dict[str, object] = {
+        "busy": False,
+        "progress": 0.0,
+        "status": i18n.t("status_ready"),
+        "game_dir": str(initial_dir),
+        "launcher_ps1": init_ps1,
+        "email": init_email,
+        "hud": init_hud,
+        "update_info": None,
+        "updated_to_version": "",
+        "last_poll": time.monotonic(),
+    }
+
+    def _append_log(line: str) -> None:
+        with lock:
+            logs.append(line)
+
+    def _run_bg(step: str, fn: Callable[[Callable[[str], None], Callable[[float, str], None]], None]) -> None:
+        with lock:
+            if state["busy"]:
+                return
+            state["busy"] = True
+            state["progress"] = 0.05
+            state["status"] = i18n.t("status_running", step=step)
+
+        def _prog(f: float, m: str) -> None:
+            with lock:
+                state["progress"] = max(0.0, min(1.0, float(f)))
+                state["status"] = m
+
+        def _work() -> None:
+            try:
+                fn(_append_log, _prog)
+                with lock:
+                    state["progress"] = 1.0
+                    state["status"] = i18n.t("status_done", step=step)
+                    state["busy"] = False
+            except Exception as exc:
+                _append_log(f"[ERROR] {exc}")
+                with lock:
+                    state["progress"] = 0.0
+                    state["status"] = i18n.t("status_error", err=str(exc))
+                    state["busy"] = False
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _check_updates(silent: bool) -> None:
+        if not silent:
+            with lock:
+                state["status"] = i18n.t("update_checking")
+
+        def _w() -> None:
+            info = ctrl.check_script_update()
+            with lock:
+                state["update_info"] = info
+                if not silent:
+                    if info.get("update_available"):
+                        state["status"] = i18n.t(
+                            "update_available_banner",
+                            latest=str(info.get("latest") or ""),
+                            current=str(info.get("current") or ctrl.script_version()),
+                        )
+                    else:
+                        err = str(info.get("error") or "")
+                        msg = err or i18n.t("update_uptodate", ver=str(info.get("current") or ctrl.script_version()))
+                        logs.append(msg)
+                        state["status"] = msg
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _build_state_payload(since: int, dir_override: str = "") -> Dict[str, object]:
+        cur_dir = pathlib.Path(dir_override or str(state["game_dir"])).expanduser().resolve()
+        runners_raw = ctrl.list_runners()
+        runners = [{"label": i18n.t("runner_auto_opt"), "path": ""}]
+        for name, rpath, kind in runners_raw:
+            runners.append({"label": f"[{kind}] {name}  ({rpath})", "path": str(rpath)})
+        hw = ctrl.inspect_hardware(cur_dir)
+        gpus = hw["gpus"]
+        target = hw["target_gpu"]
+        if gpus:
+            gpu_lines = []
+            for g in gpus:
+                role = "iGPU" if g.is_igpu else "dGPU"
+                mark = " ★" if target is not None and g.card == target.card else ""
+                gpu_lines.append(f"{g.name} ({role}){mark}")
+            hw_gpus_text = "\n".join(gpu_lines)
+        else:
+            hw_gpus_text = i18n.t("hw_none")
+        icd = hw["icd"]
+        hw_vk_text = f"{icd.path} (API {icd.api_version or '?'})" if icd is not None else i18n.t("hw_none")
+        hw_dxvk_text = i18n.t("hw_dxvk_yes") if hw["dxvk_present"] else i18n.t("hw_dxvk_no")
+
+        # Export all active locale strings
+        strings_out = {k: i18n.t(k) for k in BUILTIN_LOCALES.get("en", {}) if not k.startswith("_")}
+        with lock:
+            state["last_poll"] = time.monotonic()
+            new_logs = logs[since:] if 0 <= since <= len(logs) else []
+            log_next = len(logs)
+            return {
+                "version": ctrl.script_version(),
+                "lang": i18n.lang,
+                "languages": i18n.available_languages(),
+                "strings": strings_out,
+                "game_dir": state["game_dir"],
+                "launcher_ps1": state["launcher_ps1"],
+                "email": state["email"],
+                "hud": state["hud"],
+                "runner_target": str(ctrl.default_runner_install_target()),
+                "runners": runners,
+                "hw_gpus_text": hw_gpus_text,
+                "hw_vk_text": hw_vk_text,
+                "hw_dxvk_text": hw_dxvk_text,
+                "busy": state["busy"],
+                "progress": state["progress"],
+                "status": state["status"],
+                "logs": new_logs,
+                "log_next": log_next,
+                "update_info": state["update_info"],
+                "updated_to_version": state["updated_to_version"],
+            }
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def _check_token(self, parsed: urllib.parse.ParseResult) -> bool:
+            qs = urllib.parse.parse_qs(parsed.query)
+            q_tok = (qs.get("token") or [""])[0]
+            h_tok = self.headers.get("X-A35-Token", "")
+            return q_tok == token or h_tok == token
+
+        def _send_json(self, obj: object, code: int = 200) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> Dict[str, object]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                return {}
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path in ("/", "/index.html"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html_bytes)))
+                self.end_headers()
+                self.wfile.write(html_bytes)
+                return
+            if not self._check_token(parsed):
+                self._send_json({"error": "unauthorized"}, 403)
+                return
+            if parsed.path == "/api/state":
+                qs = urllib.parse.parse_qs(parsed.query)
+                since = int((qs.get("since") or ["0"])[0] or "0")
+                dir_q = (qs.get("dir") or [""])[0]
+                self._send_json(_build_state_payload(since, dir_q))
+                return
+            self._send_json({"error": "not found"}, 404)
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            if not self._check_token(parsed):
+                self._send_json({"error": "unauthorized"}, 403)
+                return
+            data = self._read_json()
+            p = parsed.path
+
+            if p == "/api/lang":
+                code = str(data.get("lang") or "")
+                if code:
+                    i18n.set_language(code)
+                    ctrl.save_gui_prefs(lang=code)
+                    with lock:
+                        if not state["busy"]:
+                            state["status"] = i18n.t("status_ready")
+                self._send_json(_build_state_payload(len(logs)))
+            elif p == "/api/pick-dir":
+                cur = str(data.get("current") or state["game_dir"])
+                chosen = _native_pick_dir(i18n.t("dialog_choose_dir"), cur)
+                if chosen:
+                    with lock:
+                        state["game_dir"] = chosen
+                    ctrl.save_gui_prefs(game_dir=pathlib.Path(chosen))
+                self._send_json({"path": chosen or ""})
+            elif p == "/api/pick-ps1":
+                cur = str(data.get("current") or state["game_dir"])
+                chosen = _native_pick_ps1(i18n.t("dialog_choose_ps1"), str(pathlib.Path(cur).expanduser().parent))
+                if chosen:
+                    with lock:
+                        state["launcher_ps1"] = chosen
+                    ctrl.save_gui_prefs(launcher_ps1=pathlib.Path(chosen))
+                self._send_json({"path": chosen or ""})
+            elif p == "/api/check-updates":
+                _check_updates(silent=False)
+                self._send_json({"ok": True})
+            elif p == "/api/self-update":
+                def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                    prog_cb(0.25, i18n.t("step_self_update"))
+                    info = state["update_info"] if isinstance(state.get("update_info"), dict) else None
+                    res = ctrl.run_self_update(info, emit_log=log_cb)
+                    if res.get("updated"):
+                        with lock:
+                            state["updated_to_version"] = str(res.get("to_version") or "")
+                    prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_self_update")))
+                _run_bg(i18n.t("step_self_update"), _job)
+                self._send_json({"ok": True})
+            elif p == "/api/restart":
+                self._send_json({"ok": True})
+                threading.Timer(0.3, ctrl.restart_self).start()
+            elif p == "/api/install-runner":
+                def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                    prog_cb(0.25, i18n.t("step_runner"))
+                    ctrl.install_runner_only(force=True, emit_log=log_cb)
+                    prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_runner")))
+                _run_bg(i18n.t("step_runner"), _job)
+                self._send_json({"ok": True})
+            elif p == "/api/redeem-invite":
+                ps1_s = str(data.get("ps1") or "").strip()
+                ps1_p = pathlib.Path(ps1_s).expanduser().resolve() if ps1_s else None
+                code = str(data.get("code") or "").strip()
+                email = str(data.get("email") or "").strip()
+                pw1 = str(data.get("pw1") or "")
+                pw2 = str(data.get("pw2") or "")
+                if ps1_p is None or not ps1_p.is_file():
+                    with lock:
+                        state["status"] = i18n.t("err_need_ps1")
+                elif not code or not email or not pw1:
+                    with lock:
+                        state["status"] = i18n.t("err_need_invite")
+                elif pw1 != pw2:
+                    with lock:
+                        state["status"] = i18n.t("err_pw_mismatch")
+                else:
+                    def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                        prog_cb(0.4, i18n.t("step_invite"))
+                        ok, msg = ctrl.redeem_invite(ps1_p, code, email, pw1, log_cb)
+                        log_cb(msg)
+                        if not ok:
+                            raise RuntimeError(msg)
+                    _run_bg(i18n.t("step_invite"), _job)
+                self._send_json({"ok": True})
+            elif p == "/api/install":
+                dir_s = str(data.get("dir") or state["game_dir"]).strip()
+                ps1_s = str(data.get("ps1") or "").strip()
+                email = str(data.get("email") or "").strip()
+                pw = str(data.get("pw") or "")
+                ps1_p = pathlib.Path(ps1_s).expanduser().resolve() if ps1_s else None
+                if ps1_p is None or not ps1_p.is_file():
+                    with lock:
+                        state["status"] = i18n.t("err_need_ps1")
+                elif not email or not pw:
+                    with lock:
+                        state["status"] = i18n.t("err_need_creds")
+                else:
+                    inst_dir = pathlib.Path(dir_s or "~/ARES35-Online").expanduser().resolve()
+                    runner = str(data.get("runner") or "") or None
+                    _run_bg(
+                        i18n.t("step_install_all"),
+                        lambda log_cb, prog_cb: ctrl.run_full_install(
+                            install_dir=inst_dir,
+                            ps1_path=ps1_p,
+                            email=email,
+                            password=pw,
+                            explicit_runner=runner,
+                            auto_runner=bool(data.get("auto_runner", True)),
+                            mode=str(data.get("mode") or "auto"),
+                            auto_dxvk=bool(data.get("auto_dxvk", True)),
+                            hud=bool(data.get("hud", False)),
+                            create_desktop=bool(data.get("desk", True)),
+                            create_menu=bool(data.get("menu", True)),
+                            emit_log=log_cb,
+                            emit_progress=prog_cb,
+                        ),
+                    )
+                self._send_json({"ok": True})
+            elif p == "/api/apply-hw":
+                dir_s = str(data.get("dir") or state["game_dir"]).strip()
+                ps1_s = str(data.get("ps1") or "").strip()
+                inst_dir = pathlib.Path(dir_s or "~/ARES35-Online").expanduser().resolve()
+                ps1_p = pathlib.Path(ps1_s).expanduser().resolve() if ps1_s and pathlib.Path(ps1_s).expanduser().is_file() else None
+                runner_s = str(data.get("runner") or "").strip()
+                runner_p = pathlib.Path(runner_s) if runner_s else None
+
+                def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
+                    prog_cb(0.3, i18n.t("step_hw_only"))
+                    ctrl.apply_hardware_and_dxvk(
+                        install_dir=inst_dir,
+                        ps1_path=ps1_p,
+                        runner_path=runner_p,
+                        mode=str(data.get("mode") or "auto"),
+                        auto_dxvk=bool(data.get("auto_dxvk", True)),
+                        hud=bool(data.get("hud", False)),
+                        emit_log=log_cb,
+                    )
+                    prog_cb(1.0, i18n.t("status_done", step=i18n.t("step_hw_only")))
+
+                _run_bg(i18n.t("step_hw_only"), _job)
+                self._send_json({"ok": True})
+            elif p == "/api/create-shortcut":
+                dir_s = str(data.get("dir") or state["game_dir"]).strip()
+                ps1_s = str(data.get("ps1") or "").strip()
+                inst_dir = pathlib.Path(dir_s or "~/ARES35-Online").expanduser().resolve()
+                ps1_p = pathlib.Path(ps1_s).expanduser().resolve() if ps1_s and pathlib.Path(ps1_s).expanduser().is_file() else None
+                desk = bool(data.get("desk", True))
+                menu = bool(data.get("menu", True))
+                if not desk and not menu:
+                    with lock:
+                        state["status"] = i18n.t("shortcut_none_selected")
+                else:
+                    paths = create_desktop_shortcuts(inst_dir, create_desktop=desk, create_menu=menu, ps1_path=ps1_p)
+                    ctrl.save_gui_prefs(game_dir=inst_dir, launcher_ps1=ps1_p)
+                    msg = i18n.t("shortcut_created", paths=", ".join(str(x) for x in paths))
+                    _append_log(msg)
+                    with lock:
+                        state["status"] = msg
+                self._send_json({"ok": True})
+            elif p == "/api/launch-mods":
+                dir_s = str(data.get("dir") or state["game_dir"]).strip()
+                ctrl.launch_mod_manager(pathlib.Path(dir_s or "~/ARES35-Online").expanduser().resolve())
+                self._send_json({"ok": True})
+            elif p == "/api/launch-game":
+                dir_s = str(data.get("dir") or state["game_dir"]).strip()
+                ps1_s = str(data.get("ps1") or "").strip()
+                ps1_p = pathlib.Path(ps1_s).expanduser().resolve() if ps1_s and pathlib.Path(ps1_s).expanduser().is_file() else None
+                ctrl.launch_game(pathlib.Path(dir_s or "~/ARES35-Online").expanduser().resolve(), ps1_p)
+                self._send_json({"ok": True})
+            elif p == "/api/bye":
+                dir_s = str(data.get("dir") or "").strip()
+                ps1_s = str(data.get("ps1") or "").strip()
+                g_p = pathlib.Path(dir_s).expanduser().resolve() if dir_s else None
+                ps1_p = pathlib.Path(ps1_s).expanduser().resolve() if ps1_s and pathlib.Path(ps1_s).expanduser().is_file() else None
+                ctrl.save_gui_prefs(game_dir=g_p, launcher_ps1=ps1_p, lang=i18n.lang)
+                self._send_json({"ok": True})
+                threading.Timer(1.2, stop_event.set).start()
+            else:
+                self._send_json({"error": "not found"}, 404)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = int(server.server_address[1])
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    _check_updates(silent=True)
+    url = f"http://127.0.0.1:{port}/"
+    launched = ctrl.launcher_mod._launch_browser_app_window(url)
+    if launched is not None:
+        _proc, browser_name = launched
+        print(f"ARES-35 Setup GUI opened in Browser Mode ({browser_name}): {url}")
+    else:
+        print(f"ARES-35 Setup GUI running at: {url} (open in your browser)")
+
+    try:
+        while not stop_event.is_set():
+            stop_event.wait(0.3)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            server.shutdown()
+            server.server_close()
+        except Exception:
+            pass
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="ARES-35 Linux – Graphical Setup & Management Assistant (GTK 4 / Tkinter)"
+        description="ARES-35 Linux – Graphical Setup & Management Assistant (GTK 4 / Tkinter / Browser)"
     )
     parser.add_argument("--dir", default=None, help="Pre-selected ARES-35 game folder")
     parser.add_argument("--lang", default=None, help="Language code (e.g. en, de, or custom file in locales/)")
     parser.add_argument("--tk", action="store_true", help="Force Tkinter fallback instead of GTK 4")
+    parser.add_argument("--web", action="store_true", help="Force Browser App-Mode Setup UI (SteamOS / Steam Deck)")
     args = parser.parse_args(argv)
 
     ctrl = SetupController()
@@ -2251,12 +3097,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     i18n = I18n(initial_lang=args.lang or saved_lang)
     initial_dir = ctrl.default_game_dir(args.dir)
 
-    if not args.tk:
+    if not args.tk and not args.web:
         rc = run_gtk4_gui(ctrl, i18n, initial_dir)
         if rc is not None:
             return rc
 
-    return run_tk_gui(ctrl, i18n, initial_dir)
+    if not args.web:
+        rc_tk = run_tk_gui(ctrl, i18n, initial_dir)
+        if rc_tk is not None:
+            return rc_tk
+
+    return run_web_gui(ctrl, i18n, initial_dir)
 
 
 if __name__ == "__main__":

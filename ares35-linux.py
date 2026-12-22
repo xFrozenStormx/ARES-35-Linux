@@ -102,7 +102,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.4.3"
+SCRIPT_VERSION = "1.5.0"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1884,6 +1884,110 @@ def install_cert_in_wine_registry(
     return proc.returncode
 
 
+def _is_protontricks_flatpak_installed() -> bool:
+    """
+    DE: Prüft, ob das Protontricks-Flatpak (z. B. aus Discover auf SteamOS/Steam Deck) installiert ist.
+    EN: Check whether the Protontricks Flatpak (e.g. from Discover on SteamOS/Steam Deck) is installed.
+    """
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return False
+    try:
+        res = subprocess.run(
+            [flatpak, "info", "com.github.Matoking.protontricks"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _install_protontricks_flatpak() -> bool:
+    """
+    DE: Installiert das Protontricks-Flatpak automatisch über Flathub (ideal für SteamOS / Steam Deck
+        mit schreibgeschütztem Root-Dateisystem, da es winetricks + cabextract mitbringt).
+    EN: Automatically install the Protontricks Flatpak from Flathub (ideal for SteamOS / Steam Deck
+        with read-only rootfs, as it bundles both winetricks and cabextract).
+    """
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return False
+    print("Installing Protontricks Flatpak (com.github.Matoking.protontricks) via Flathub...")
+    # DE: Erst --user versuchen (Standard auf SteamOS/Discover), sonst ohne --user (System-Remote).
+    # EN: Try --user first (default on SteamOS/Discover), then fall back to system remote.
+    for extra in (["--user"], []):
+        try:
+            res = subprocess.run(
+                [flatpak, "install", "-y", *extra, "flathub", "com.github.Matoking.protontricks"],
+                check=False,
+            )
+            if res.returncode == 0 and _is_protontricks_flatpak_installed():
+                print("Protontricks Flatpak installed successfully.")
+                return True
+        except Exception:
+            continue
+    return _is_protontricks_flatpak_installed()
+
+
+def _resolve_winetricks_command(
+    prefix_dir: pathlib.Path,
+    runner_path: pathlib.Path,
+    auto_install_protontricks: bool = True,
+) -> Tuple[Optional[List[str]], str]:
+    """
+    DE: Ermittelt den besten verfügbaren winetricks-Aufruf:
+        1. Natives 'winetricks' + 'cabextract' im PATH
+        2. Protontricks-Flatpak (com.github.Matoking.protontricks) – enthält winetricks & cabextract
+        3. Falls Flatpak vorhanden (z. B. Steam Deck / SteamOS): automatische Installation von Protontricks
+        4. Fallback auf natives 'winetricks' (auch ohne cabextract, mit Hinweis)
+    EN: Resolve the best available winetricks command:
+        1. Native 'winetricks' + 'cabextract' in PATH
+        2. Protontricks Flatpak (com.github.Matoking.protontricks) - bundles winetricks & cabextract
+        3. If Flatpak is available (e.g. Steam Deck / SteamOS): auto-install Protontricks Flatpak
+        4. Fallback to native 'winetricks' (even without cabextract, with warning)
+    """
+    wt_bin = shutil.which("winetricks")
+    cab_bin = shutil.which("cabextract")
+    if wt_bin and cab_bin:
+        return [wt_bin], "native winetricks"
+
+    def _build_protontricks_cmd() -> List[str]:
+        flatpak = shutil.which("flatpak") or "flatpak"
+        # DE: Runner-Wurzelverzeichnis (z. B. ~/.local/share/ares35-linux/runners/wine-...) freigeben
+        # EN: Expose runner root directory (e.g. ~/.local/share/ares35-linux/runners/wine-...)
+        runner_res = runner_path.resolve()
+        runner_root = runner_res.parent.parent if runner_res.parent.name == "bin" else runner_res.parent
+        return [
+            flatpak,
+            "run",
+            f"--filesystem={prefix_dir.resolve()}",
+            f"--filesystem={runner_root}",
+            "--filesystem=xdg-cache",
+            f"--env=WINE={runner_res}",
+            f"--env=WINEPREFIX={prefix_dir.resolve()}",
+            "--env=WINEARCH=win32",
+            "--command=winetricks",
+            "com.github.Matoking.protontricks",
+        ]
+
+    if _is_protontricks_flatpak_installed():
+        return _build_protontricks_cmd(), "Protontricks Flatpak (winetricks)"
+
+    if auto_install_protontricks and shutil.which("flatpak"):
+        print("Native winetricks/cabextract not found – checking Protontricks Flatpak (SteamOS/Flatpak)...")
+        if _install_protontricks_flatpak():
+            return _build_protontricks_cmd(), "Protontricks Flatpak (winetricks)"
+
+    if wt_bin:
+        print("Warning: 'cabextract' not found – native winetricks may fail extracting DirectX/VC++ archives.")
+        return [wt_bin], "native winetricks (without cabextract)"
+
+    return None, "none"
+
+
 def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_path: pathlib.Path, runner_kind: str) -> None:
     print(f"Setting up prefix at: {prefix_dir}")
     print(f"Using runner: {runner_path} ({runner_kind})")
@@ -1909,27 +2013,30 @@ def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_pat
             wt_done_text = ""
     needed_verbs = [v for v in ("d3dcompiler_43", "d3dx9", "vcrun2008") if v not in wt_done_text]
     if runner_kind == "wine" and needed_verbs:
-        wt_bin = shutil.which("winetricks")
-        if wt_bin:
-            print(f"Installing {' '.join(needed_verbs)} via winetricks (fixes DX9 shader & culling issues)...")
+        wt_cmd, wt_label = _resolve_winetricks_command(prefix_dir, runner_path, auto_install_protontricks=True)
+        if wt_cmd:
+            print(f"Installing {' '.join(needed_verbs)} via {wt_label} (fixes DX9 shader & culling issues)...")
             wt_env = env.copy()
             wt_env["WINE"] = str(runner_path)
-            wt_res = subprocess.run([wt_bin, "-q", *needed_verbs], env=wt_env)
+            wt_res = subprocess.run([*wt_cmd, "-q", *needed_verbs], env=wt_env)
             if wt_res.returncode == 0:
                 try:
                     wt_marker.write_text("d3dcompiler_43 d3dx9 vcrun2008\n", encoding="utf-8")
                 except OSError:
                     pass
-                print("winetricks completed successfully.")
+                print(f"{wt_label} completed successfully.")
             else:
                 print(
-                    f"Note: winetricks exited with code {wt_res.returncode}. "
+                    f"Note: {wt_label} exited with code {wt_res.returncode}. "
                     f"If graphics/shader issues occur, run manually: winetricks -q {' '.join(needed_verbs)}"
                 )
         else:
             print(
-                "Note: 'winetricks' not found. Please install it and run once:\n"
-                f"  WINE=\"{runner_path}\" WINEARCH=win32 WINEPREFIX=\"{prefix_dir}\" winetricks -q {' '.join(needed_verbs)}"
+                "Note: Neither 'winetricks' (+ cabextract) nor Protontricks Flatpak was found.\n"
+                "  • Steam Deck / SteamOS: Install 'Protontricks' from Discover (or run:\n"
+                "    flatpak install --user flathub com.github.Matoking.protontricks)\n"
+                "  • Desktop Linux: Install 'winetricks' and 'cabextract', then run:\n"
+                f"    WINE=\"{runner_path}\" WINEARCH=win32 WINEPREFIX=\"{prefix_dir}\" winetricks -q {' '.join(needed_verbs)}"
             )
 
     # Check if Play.ps1 / Setup.ps1 exist and show any notable launch args
@@ -3427,6 +3534,41 @@ def run_webui_launcher(
     sse_close_all: List[object] = [None]
 
     mods_btn_js = """
+  // DE: Responsives Viewport-Scaling (passt den 1120x700-Launcher sauber an 1280x800 Steam Deck
+  //     sowie kleinere/größere Fenster ohne Scrollbalken an).
+  // EN: Responsive viewport scaling (fits the 1120x700 launcher cleanly into 1280x800 Steam Deck
+  //     as well as smaller/larger windows without scrollbars).
+  const applyViewportFit = () => {
+    if (!document.documentElement || !document.body) return;
+    const BASE_W = 1120;
+    const BASE_H = 700;
+    const vw = window.innerWidth || BASE_W;
+    const vh = window.innerHeight || BASE_H;
+    document.documentElement.style.background = '#0b1118';
+    document.documentElement.style.overflow = 'hidden';
+    document.documentElement.style.width = '100%';
+    document.documentElement.style.height = '100%';
+    const scale = Math.min(vw / BASE_W, vh / BASE_H);
+    const body = document.body;
+    body.style.margin = '0';
+    body.style.overflow = 'hidden';
+    body.style.width = BASE_W + 'px';
+    body.style.height = BASE_H + 'px';
+    body.style.position = 'fixed';
+    body.style.transformOrigin = 'top left';
+    const left = Math.max(0, Math.floor((vw - BASE_W * scale) / 2));
+    const top = Math.max(0, Math.floor((vh - BASE_H * scale) / 2));
+    body.style.left = left + 'px';
+    body.style.top = top + 'px';
+    body.style.transform = `scale(${scale})`;
+  };
+  window.addEventListener('resize', applyViewportFit);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyViewportFit);
+  } else {
+    applyViewportFit();
+  }
+
   // Inject native Linux "MODS" button into launcher UI
   window.__a35UpdateModCount = (count) => {
     const btn = document.getElementById('a35-linux-mods-btn');
@@ -3542,6 +3684,13 @@ def run_webui_launcher(
     }}
     if (payload && payload.__a35_action === 'close') {{
       try {{ window.close(); }} catch (e) {{}}
+      setTimeout(() => {{
+        if (!document.body) return;
+        const ov = document.createElement('div');
+        ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(8,14,22,0.96);color:#e2e8f0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif;text-align:center;padding:24px;';
+        ov.innerHTML = '<h2 style="margin:0 0 8px;color:#38bdf8;">ARES-35 Launched</h2><p style="margin:0;color:#94a3b8;">You can close this window / tab.</p>';
+        document.body.appendChild(ov);
+      }}, 350);
       return;
     }}
     const evt = {{ data: payload }};
@@ -4296,6 +4445,17 @@ def run_webui_launcher(
                 server.server_close()
             except Exception:
                 pass
+            # DE: Dediziertes App-Fenster (Chromium/Brave/Edge) sauber schließen, falls window.close()
+            #     vom Browser/Gamescope ignoriert wurde (nicht bei Firefox-Tabs).
+            # EN: Cleanly close a dedicated Chromium/Brave/Edge app window if window.close() was
+            #     ignored by the browser/Gamescope (never terminate Firefox user sessions).
+            if stop_event.is_set() and "firefox" not in browser_name.lower() and _browser_proc.poll() is None:
+                time.sleep(0.35)
+                if _browser_proc.poll() is None:
+                    try:
+                        _browser_proc.terminate()
+                    except Exception:
+                        pass
         gt = ctx.get("game_thread")
         if isinstance(gt, threading.Thread) and gt.is_alive():
             gt.join()
