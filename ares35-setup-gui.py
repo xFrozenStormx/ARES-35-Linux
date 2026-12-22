@@ -390,9 +390,62 @@ class SetupController:
         self.launcher_mod = _load_sibling_module("ares35-linux.py", "ares35_linux")
         self.hw_mod = _load_sibling_module("ares35-configure-hardware.py", "ares35_configure_hardware")
 
+    def gui_prefs_path(self) -> pathlib.Path:
+        """
+        DE: Pfad zur dauerhaften GUI-Konfigurationsdatei (~/.config/ares35-linux/setup-gui.json).
+        EN: Path to persistent GUI preferences file (~/.config/ares35-linux/setup-gui.json).
+        """
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = pathlib.Path(xdg).expanduser() if xdg else (pathlib.Path.home() / ".config")
+        return base / "ares35-linux" / "setup-gui.json"
+
+    def load_gui_prefs(self) -> Dict[str, str]:
+        """
+        DE: Lädt zuletzt gewählte Pfade (Spielordner, Launcher-.ps1) und Sprache.
+        EN: Load previously selected paths (game dir, launcher .ps1) and language.
+        """
+        p = self.gui_prefs_path()
+        try:
+            if p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
+        except Exception:
+            pass
+        return {}
+
+    def save_gui_prefs(
+        self,
+        game_dir: Optional[pathlib.Path] = None,
+        launcher_ps1: Optional[pathlib.Path] = None,
+        lang: Optional[str] = None,
+    ) -> None:
+        """
+        DE: Speichert Spielordner, Launcher-.ps1-Pfad und Sprache dauerhaft für zukünftige Starts.
+        EN: Persist game directory, launcher .ps1 path, and UI language for future launches.
+        """
+        prefs = self.load_gui_prefs()
+        if game_dir is not None:
+            prefs["game_dir"] = str(game_dir.expanduser().resolve())
+        if launcher_ps1 is not None:
+            prefs["launcher_ps1"] = str(launcher_ps1.expanduser().resolve())
+        if lang is not None and lang.strip():
+            prefs["lang"] = lang.strip()
+        p = self.gui_prefs_path()
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(prefs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
     def default_game_dir(self, explicit_dir: Optional[str] = None) -> pathlib.Path:
         if explicit_dir:
             return pathlib.Path(explicit_dir).expanduser().resolve()
+        saved = self.load_gui_prefs().get("game_dir", "").strip()
+        if saved:
+            saved_p = pathlib.Path(saved).expanduser()
+            if saved_p.exists() or saved_p.parent.exists():
+                return saved_p.resolve()
         resolved = self.hw_mod._resolve_install_dir(None)
         if self.hw_mod._looks_like_game_dir(resolved):
             return resolved
@@ -406,6 +459,11 @@ class SetupController:
             p = pathlib.Path(str(existing_cfg["launcher"]))
             if p.is_file():
                 return str(p)
+        saved_ps1 = self.load_gui_prefs().get("launcher_ps1", "").strip()
+        if saved_ps1:
+            sp = pathlib.Path(saved_ps1).expanduser()
+            if sp.is_file():
+                return str(sp.resolve())
         try:
             found = self.launcher_mod.find_ps1_launcher(None)
             return str(found)
@@ -513,6 +571,7 @@ class SetupController:
                     self.launcher_mod.install_dxvk(install_dir, prefix_dir)
                 else:
                     self.launcher_mod._disable_d3d9_shim_if_dxvk(install_dir, prefix_dir)
+            self.save_gui_prefs(game_dir=install_dir, launcher_ps1=eff_launcher)
             return effective_mode
 
         return str(self._run_captured(emit_log, _work))
@@ -596,10 +655,12 @@ class SetupController:
                     print(f"Shortcut created -> {p}")
 
             emit_progress(1.0, "Installation complete!")
+            self.save_gui_prefs(game_dir=install_dir, launcher_ps1=ps1_path)
 
         self._run_captured(emit_log, _work)
 
     def launch_mod_manager(self, install_dir: pathlib.Path) -> None:
+        self.save_gui_prefs(game_dir=install_dir)
         launcher_py = pathlib.Path(__file__).resolve().parent / "ares35-linux.py"
         subprocess.Popen([sys.executable, str(launcher_py), "mods", "--dir", str(install_dir), "--gui"])
 
@@ -610,6 +671,7 @@ class SetupController:
         EN: Launch the original ARES-35 WebView Launcher ('gui') so login/updates/play go
             through the launcher instead of jumping straight into the game via kdialog.
         """
+        self.save_gui_prefs(game_dir=install_dir, launcher_ps1=ps1_path)
         launcher_py = pathlib.Path(__file__).resolve().parent / "ares35-linux.py"
         cmd = [sys.executable, str(launcher_py), "gui", "--dir", str(install_dir)]
         if ps1_path is not None and ps1_path.is_file():
@@ -621,7 +683,7 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.4.2"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.4.3"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
@@ -1095,7 +1157,9 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
         def _on_lang_changed(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
             idx = dropdown.get_selected()
             if 0 <= idx < len(self._lang_codes):
-                i18n.set_language(self._lang_codes[idx])
+                code = self._lang_codes[idx]
+                i18n.set_language(code)
+                ctrl.save_gui_prefs(lang=code)
                 self._apply_texts()
 
         def _on_dir_changed(self) -> None:
@@ -1121,6 +1185,7 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
                     f = d.select_folder_finish(res)
                     if f and f.get_path():
                         self.game_dir_entry.set_text(f.get_path())
+                        ctrl.save_gui_prefs(game_dir=pathlib.Path(f.get_path()))
                         self._refresh_hardware()
                 except Exception:
                     pass
@@ -1141,6 +1206,7 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
                     f = d.open_finish(res)
                     if f and f.get_path():
                         self.ps1_entry.set_text(f.get_path())
+                        ctrl.save_gui_prefs(launcher_ps1=pathlib.Path(f.get_path()))
                 except Exception:
                     pass
 
@@ -1428,6 +1494,12 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
 
     def _on_activate(a: Gtk.Application) -> None:
         win = SetupWindow(a)
+
+        def _on_close(_w: Gtk.Window) -> bool:
+            ctrl.save_gui_prefs(game_dir=win._game_dir(), launcher_ps1=win._ps1_path(), lang=i18n.lang)
+            return False
+
+        win.connect("close-request", _on_close)
         win.present()
 
     app.connect("activate", _on_activate)
@@ -1922,7 +1994,9 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
         idx = lang_combo.current()
         codes = state["lang_codes"]
         if isinstance(codes, list) and 0 <= idx < len(codes):
-            i18n.set_language(str(codes[idx]))
+            code = str(codes[idx])
+            i18n.set_language(code)
+            ctrl.save_gui_prefs(lang=code)
             _apply_texts()
 
     def run_bg(step: str, fn: Callable[[Callable[[str], None], Callable[[float, str], None]], None]) -> None:
@@ -1964,12 +2038,14 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
         chosen = _native_pick_dir(i18n.t("dialog_choose_dir"), dir_var.get())
         if chosen:
             dir_var.set(chosen)
+            ctrl.save_gui_prefs(game_dir=pathlib.Path(chosen))
             _refresh_hardware()
 
     def _pick_ps1() -> None:
         chosen = _native_pick_ps1(i18n.t("dialog_choose_ps1"), str(_game_dir().parent))
         if chosen:
             ps1_var.set(chosen)
+            ctrl.save_gui_prefs(launcher_ps1=pathlib.Path(chosen))
 
     def _on_full_install() -> None:
         ps1_path = _ps1_path()
@@ -2152,6 +2228,11 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
     _apply_texts()
     _check_tk_updates(silent=True)
 
+    def _on_tk_close() -> None:
+        ctrl.save_gui_prefs(game_dir=_game_dir(), launcher_ps1=_ps1_path(), lang=i18n.lang)
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", _on_tk_close)
     root.mainloop()
     return 0
 
@@ -2165,8 +2246,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--tk", action="store_true", help="Force Tkinter fallback instead of GTK 4")
     args = parser.parse_args(argv)
 
-    i18n = I18n(initial_lang=args.lang)
     ctrl = SetupController()
+    saved_lang = ctrl.load_gui_prefs().get("lang")
+    i18n = I18n(initial_lang=args.lang or saved_lang)
     initial_dir = ctrl.default_game_dir(args.dir)
 
     if not args.tk:
