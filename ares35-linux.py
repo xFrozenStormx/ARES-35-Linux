@@ -97,12 +97,16 @@ SHA256_DIGEST_INFO_PREFIX = bytes.fromhex("3031300d06096086480165030402010500042
 # EN: Default download sources for the recommended runner (Wine-Proton Kron4ek) and DXVK v2.6.2.
 KRON4EK_RELEASES_API = "https://api.github.com/repos/Kron4ek/Wine-Builds/releases?per_page=30"
 KRON4EK_RUNNER_DIR_NAME = "Wine-Proton (Kron4ek) Latest"
+# DE: Empfohlener Non-Proton-Runner für Steam Deck / SteamOS (getestet ohne Proton-Eingabe-/ntsync-Probleme).
+# EN: Recommended non-Proton runner for Steam Deck / SteamOS (tested without Proton input/ntsync quirks).
+KRON4EK_STEAMDECK_RUNNER_DIR_NAME = "wine-11.23-staging"
+KRON4EK_STEAMDECK_PREFERRED_TAG = "wine-11.23-staging"
 DXVK_VERSION = "v2.6.2"
 DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/dxvk-2.6.2.tar.gz"
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.1"
+SCRIPT_VERSION = "1.5.2"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1314,6 +1318,77 @@ def _fetch_latest_kron4ek_proton_asset() -> Tuple[str, str, str, Optional[str]]:
     )
 
 
+def _fetch_kron4ek_staging_asset(
+    preferred_tag: str = KRON4EK_STEAMDECK_PREFERRED_TAG,
+) -> Tuple[str, str, str, Optional[str]]:
+    """
+    DE: Ermittelt über die GitHub-API ein 32-Bit-fähiges Non-Proton Wine-Staging-amd64-Archiv
+        (ohne wow64) von Kron4ek/Wine-Builds für das Steam Deck.
+        Bevorzugt exakt `preferred_tag` (z. B. wine-11.23-staging) und fällt sonst auf das
+        neueste passende Staging-Release zurück.
+    EN: Query GitHub Releases API for a non-wow64, non-Proton Wine Staging amd64 archive
+        from Kron4ek/Wine-Builds for Steam Deck. Prefers exact `preferred_tag`
+        (e.g. wine-11.23-staging), otherwise falls back to the latest matching Staging release.
+    """
+    req = urllib.request.Request(
+        KRON4EK_RELEASES_API,
+        headers={
+            "User-Agent": "ARES35-Linux-Launcher/1.0",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        releases = json.loads(resp.read().decode("utf-8"))
+
+    if not isinstance(releases, list):
+        raise RuntimeError("Unexpected response from GitHub API (Kron4ek/Wine-Builds).")
+
+    preferred_low = preferred_tag.strip().lower()
+    fallback_match: Optional[Tuple[str, str, str, Optional[str]]] = None
+
+    for rel in releases:
+        if not isinstance(rel, dict):
+            continue
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = str(rel.get("tag_name") or "")
+        tag_low = tag.lower()
+        if "proton" in tag_low:
+            continue
+        assets = rel.get("assets") or []
+        if not isinstance(assets, list):
+            continue
+
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name") or "")
+            low = name.lower()
+            if not low.endswith("-amd64.tar.xz"):
+                continue
+            if "wow64" in low or "proton" in low or "staging" not in low:
+                continue
+            url = str(asset.get("browser_download_url") or "")
+            if not url:
+                continue
+            digest_raw = str(asset.get("digest") or "")
+            sha256_hex: Optional[str] = None
+            if digest_raw.lower().startswith("sha256:"):
+                sha256_hex = digest_raw.split(":", 1)[1].strip()
+            candidate = (tag, name, url, sha256_hex)
+            if preferred_low and tag_low == preferred_low:
+                return candidate
+            if fallback_match is None:
+                fallback_match = candidate
+
+    if fallback_match is not None:
+        return fallback_match
+
+    raise RuntimeError(
+        "No matching Wine-Staging (Kron4ek, non-Proton, non-wow64) amd64 archive found in GitHub releases."
+    )
+
+
 def _safe_extract_strip_top_tar(archive_path: pathlib.Path, dest_dir: pathlib.Path) -> None:
     """
     DE: Entpackt ein .tar.xz/.tar.gz-Archiv sicher (ohne Path-Traversal) und entfernt
@@ -1399,6 +1474,138 @@ def default_kron4ek_runner_dir() -> pathlib.Path:
     if lutris_root.is_dir():
         return lutris_root / "runners/wine" / KRON4EK_RUNNER_DIR_NAME
     return home / ".local/share/ares35-linux/runners" / KRON4EK_RUNNER_DIR_NAME
+
+
+def default_steamdeck_runner_dir() -> pathlib.Path:
+    """
+    DE: Gibt den Standard-Installationsordner für den empfohlenen Steam-Deck-Runner zurück
+        (~/.local/share/ares35-linux/runners/wine-11.23-staging).
+    EN: Return the default install directory for the recommended Steam Deck runner
+        (~/.local/share/ares35-linux/runners/wine-11.23-staging).
+    """
+    return pathlib.Path.home() / ".local/share/ares35-linux/runners" / KRON4EK_STEAMDECK_RUNNER_DIR_NAME
+
+
+def _install_kron4ek_archive(
+    target_dir: pathlib.Path,
+    tag: str,
+    asset_name: str,
+    download_url: str,
+    sha256_hex: Optional[str],
+) -> pathlib.Path:
+    """
+    DE: Lädt ein Kron4ek-Wine-Archiv herunter, prüft optional SHA-256 und installiert es atomar.
+    EN: Downloads a Kron4ek Wine archive, optionally verifies SHA-256, and installs it atomically.
+    """
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging_dir = target_dir.parent / f".tmp-ares35-runner-{os.getpid()}"
+    backup_dir = target_dir.parent / f".old-ares35-runner-{os.getpid()}"
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="ares35-kron4ek-") as tmp_str:
+            archive_path = pathlib.Path(tmp_str) / asset_name
+            print(f"Downloading {asset_name}...")
+            _download_url_with_progress(download_url, archive_path, label=asset_name)
+            if sha256_hex:
+                print("Verifying SHA-256 checksum...")
+                _verify_file_sha256(archive_path, sha256_hex)
+
+            print(f"Extracting runner to {target_dir} ...")
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir)
+            _safe_extract_strip_top_tar(archive_path, staging_dir)
+
+        staged_wine = staging_dir / "bin" / "wine"
+        if not staged_wine.is_file():
+            raise RuntimeError("Extracted runner archive does not contain bin/wine.")
+
+        meta = {
+            "source": "Kron4ek/Wine-Builds",
+            "tag": tag,
+            "asset": asset_name,
+            "url": download_url,
+            "installed_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+        (staging_dir / ".ares35-runner.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+        if target_dir.exists():
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
+            os.replace(target_dir, backup_dir)
+        os.replace(staging_dir, target_dir)
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+    except Exception:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+    wine_bin = target_dir / "bin" / "wine"
+    os.chmod(wine_bin, wine_bin.stat().st_mode | 0o111)
+    print(f"Recommended runner installed: {wine_bin}")
+    return wine_bin
+
+
+def install_kron4ek_wine_staging(
+    target_dir: Optional[pathlib.Path] = None,
+    force: bool = False,
+) -> pathlib.Path:
+    """
+    DE: Lädt den für das Steam Deck empfohlenen Non-Proton-Runner 'wine-11.23-staging'
+        von GitHub (Kron4ek/Wine-Builds) herunter und installiert ihn.
+    EN: Download and install the recommended non-Proton Steam Deck runner
+        'wine-11.23-staging' from GitHub (Kron4ek/Wine-Builds).
+    """
+    if target_dir is None:
+        target_dir = default_steamdeck_runner_dir()
+    target_dir = target_dir.expanduser().resolve()
+    wine_bin = target_dir / "bin" / "wine"
+
+    if wine_bin.is_file() and not force:
+        print(f"Recommended Steam Deck runner already installed: {wine_bin}")
+        return wine_bin
+
+    print(f"Checking GitHub for Steam Deck recommended runner ({KRON4EK_STEAMDECK_PREFERRED_TAG})...")
+    tag, asset_name, download_url, sha256_hex = _fetch_kron4ek_staging_asset()
+    print(f"Found: {tag} ({asset_name})")
+    return _install_kron4ek_archive(target_dir, tag, asset_name, download_url, sha256_hex)
+
+
+def install_recommended_runner(
+    target_dir: Optional[pathlib.Path] = None,
+    force: bool = False,
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> pathlib.Path:
+    """
+    DE: Installiert den passenden empfohlenen Runner:
+        - Steam Deck: Kron4ek wine-11.23-staging (ohne Proton-Patches)
+        - Desktop-Linux: Wine-Proton (Kron4ek) Latest (unverändert)
+    EN: Installs the platform-appropriate recommended runner:
+        - Steam Deck: Kron4ek wine-11.23-staging (non-Proton)
+        - Desktop Linux: Wine-Proton (Kron4ek) Latest (unchanged)
+    """
+    if detect_steam_deck(env=env)[0]:
+        return install_kron4ek_wine_staging(target_dir=target_dir, force=force)
+    return install_kron4ek_wine_proton(target_dir=target_dir, force=force)
+
+
+def is_kron4ek_proton_runner(runner_path: pathlib.Path) -> bool:
+    """
+    DE: Erkennt, ob ein Runner-Pfad zu 'Wine-Proton (Kron4ek)' (Proton-gepatchtes Wine) gehört.
+    EN: Detects whether a runner path belongs to 'Wine-Proton (Kron4ek)' (Proton-patched Wine).
+    """
+    low = str(runner_path).lower()
+    return "wine-proton" in low or ("kron4ek" in low and "proton" in low)
+
+
+def is_steamdeck_staging_runner_name(name_or_path: str) -> bool:
+    """
+    DE: Erkennt einen 32-Bit-fähigen Non-Proton Wine-Staging-Runner für das Steam Deck.
+    EN: Detects a 32-bit-capable non-Proton Wine Staging runner suitable for Steam Deck.
+    """
+    low = name_or_path.lower()
+    return "staging" in low and "wow64" not in low and "proton" not in low
 
 
 def install_kron4ek_wine_proton(
@@ -2020,6 +2227,12 @@ def build_game_launch_cmd(
         return base_cmd, "steamdeck-desktop-explorer-disabled"
     if runner_kind != "wine":
         return base_cmd, "desktop-default"
+    if is_kron4ek_proton_runner(runner_path):
+        # DE: Wine-Proton (Kron4ek) scheitert im Steam-Deck explorer-/desktop-Wrapper
+        #     (NtUserChangeDisplaySettings -> -2, leerer blauer Wine-Desktop).
+        # EN: Wine-Proton (Kron4ek) fails inside Steam Deck's explorer /desktop wrapper
+        #     (NtUserChangeDisplaySettings -> -2, blank blue Wine desktop).
+        return base_cmd, "steamdeck-proton-no-explorer"
 
     res = str(active_env.get("ARES35_STEAMDECK_RES", "1280x800")).strip()
     if _STEAMDECK_RES_RE.fullmatch(res):
@@ -2557,7 +2770,16 @@ def play_game(
             print(hint)
 
     launch_cmd, launch_mode = build_game_launch_cmd(exe, game_args, runner_path, runner_kind, env=env)
-    if launch_mode != "desktop-default":
+    if launch_mode == "steamdeck-proton-no-explorer":
+        print(
+            "[Steam Deck] WARNING: 'Wine-Proton (Kron4ek)' is not recommended on Steam Deck "
+            "(can cause blank blue Wine desktop / input freeze). Skipping 'explorer /desktop' wrapper."
+        )
+        print(
+            f"[Steam Deck] Recommended runner: Kron4ek {KRON4EK_STEAMDECK_PREFERRED_TAG} (non-Proton Staging). "
+            "Install with: python3 ares35-linux.py install-runner"
+        )
+    elif launch_mode != "desktop-default":
         print(f"[Steam Deck] Launch mode: {launch_mode}")
 
     log_file = (install_dir / "ares35-debug.log") if debug else None
@@ -3008,6 +3230,28 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         # Explicit opt-out disables virtual desktop wrapper
         cmd_off, mode_off = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={"ARES35_STEAMDECK_DESKTOP": "0"}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
         assert mode_off == "steamdeck-desktop-explorer-disabled" and cmd_off == [str(dummy_exe), "--app=Firefall"]
+        # Wine-Proton (Kron4ek) on Steam Deck skips explorer /desktop to avoid blank blue desktop
+        cmd_kp, mode_kp = build_game_launch_cmd(
+            dummy_exe,
+            dummy_args,
+            pathlib.Path("/home/deck/.local/share/ares35-linux/runners/Wine-Proton (Kron4ek) Latest/bin/wine"),
+            "wine",
+            env={},
+            dmi_dir=fake_dmi_lcd,
+            os_release_path=fake_os_desktop,
+        )
+        assert mode_kp == "steamdeck-proton-no-explorer" and cmd_kp == [str(dummy_exe), "--app=Firefall"]
+        # Recommended Steam Deck runner (wine-11.23-staging) uses explorer /desktop in Desktop Mode
+        cmd_st, mode_st = build_game_launch_cmd(
+            dummy_exe,
+            dummy_args,
+            pathlib.Path("/home/deck/.local/share/ares35-linux/runners/wine-11.23-staging/bin/wine"),
+            "wine",
+            env={},
+            dmi_dir=fake_dmi_lcd,
+            os_release_path=fake_os_desktop,
+        )
+        assert mode_st == "steamdeck-desktop-explorer" and cmd_st[:2] == ["explorer", "/desktop=ARES35,1280x800"]
     print("  [OK] Steam Deck detection & launch-mode gating")
 
     # 5. Detect runners
@@ -3177,6 +3421,17 @@ def select_runner(explicit: Optional[str]) -> Tuple[pathlib.Path, str]:
             "No Wine or Proton runner found! Recommended: Wine-Proton (Kron4ek) Latest – "
             "install automatically with 'python3 ares35-linux.py install-runner' (or pass --runner)."
         )
+    # DE: Auf dem Steam Deck zuerst Non-Proton Wine-Staging (bevorzugt wine-11.23-staging) wählen,
+    #     um Proton-Eingabe-/ntsync-Probleme zu vermeiden. Auf Desktop-Linux bleibt die Reihenfolge unverändert.
+    # EN: On Steam Deck, prefer non-Proton Wine Staging (preferring wine-11.23-staging) first
+    #     to avoid Proton input/ntsync quirks. On Desktop Linux the order stays unchanged.
+    if detect_steam_deck()[0]:
+        for name, path, kind in runners:
+            if kind == "wine" and KRON4EK_STEAMDECK_PREFERRED_TAG in name.lower() and "wow64" not in name.lower():
+                return path, kind
+        for name, path, kind in runners:
+            if kind == "wine" and is_steamdeck_staging_runner_name(name):
+                return path, kind
     # DE: Bevorzuge 32-Bit-fähige Wine-Runner (zuerst Wine-Proton Kron4ek, dann Staging Kron4ek, dann wine-ge),
     #     da Firefalls RedHanded ein 32-Bit-Wine-Prefix (ohne wow64) benötigt.
     # EN: Prefer 32-bit-capable Wine runners (Wine-Proton Kron4ek first, then Staging Kron4ek, then wine-ge)
@@ -3218,6 +3473,30 @@ def ensure_recommended_runner(
         return select_runner(explicit)
 
     runners = detect_runners()
+    on_deck = detect_steam_deck()[0]
+    if on_deck:
+        for name, path, kind in runners:
+            if kind == "wine" and KRON4EK_STEAMDECK_PREFERRED_TAG in name.lower() and "wow64" not in name.lower():
+                return path, kind
+        for name, path, kind in runners:
+            if kind == "wine" and is_steamdeck_staging_runner_name(name):
+                return path, kind
+        if auto_install:
+            print(
+                f"[Steam Deck] Recommended runner '{KRON4EK_STEAMDECK_RUNNER_DIR_NAME}' (non-Proton) "
+                "not found yet – starting automatic installation..."
+            )
+            try:
+                wine_bin = install_kron4ek_wine_staging()
+                return wine_bin, "wine"
+            except Exception as exc:
+                print(
+                    f"Warning: Automatic Steam Deck runner installation failed ({exc}). "
+                    "Falling back to existing runner...",
+                    file=sys.stderr,
+                )
+        return select_runner(None)
+
     for name, path, kind in runners:
         low = name.lower()
         if kind == "wine" and "kron4ek" in low and "proton" in low and "wow64" not in low:
@@ -4987,7 +5266,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "install-runner":
-        install_kron4ek_wine_proton(force=args.force)
+        install_recommended_runner(force=args.force)
         return 0
 
     if args.command == "runners":
@@ -5075,7 +5354,10 @@ def main() -> int:
         print("3) Open graphical setup assistant (Setup GUI)")
         print("4) Set up 32-bit Wine prefix, shader DLLs & certificate")
         print("5) Configure hardware & DXVK v2.6.2")
-        print("6) Install recommended runner 'Wine-Proton (Kron4ek) Latest'")
+        if detect_steam_deck()[0]:
+            print(f"6) Install recommended Steam Deck runner 'Kron4ek {KRON4EK_STEAMDECK_PREFERRED_TAG}' (non-Proton)")
+        else:
+            print("6) Install recommended runner 'Wine-Proton (Kron4ek) Latest'")
         print("7) Launch game (Play)")
         print("8) List detected Wine/Proton runners")
         print("9) Manage mods (Mod Manager)")
@@ -5111,7 +5393,7 @@ def main() -> int:
         return int(gui_mod.main(["--dir", str(install_dir)]))
 
     if cmd == "install-runner":
-        install_kron4ek_wine_proton(force=args.force)
+        install_recommended_runner(force=args.force)
         return 0
 
     if cmd == "self-update":

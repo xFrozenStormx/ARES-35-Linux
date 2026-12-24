@@ -475,6 +475,11 @@ class SetupController:
         return self.launcher_mod.detect_runners()
 
     def default_runner_install_target(self) -> pathlib.Path:
+        detect_fn = getattr(self.launcher_mod, "detect_steam_deck", None)
+        if callable(detect_fn) and detect_fn()[0]:
+            deck_dir_fn = getattr(self.launcher_mod, "default_steamdeck_runner_dir", None)
+            if callable(deck_dir_fn):
+                return deck_dir_fn()
         return self.launcher_mod.default_kron4ek_runner_dir()
 
     def inspect_hardware(self, install_dir: pathlib.Path, prefix_dir: Optional[pathlib.Path] = None) -> Dict[str, object]:
@@ -578,8 +583,13 @@ class SetupController:
         return str(self._run_captured(emit_log, _work))
 
     def install_runner_only(self, force: bool, emit_log: Callable[[str], None]) -> pathlib.Path:
+        install_fn = getattr(
+            self.launcher_mod,
+            "install_recommended_runner",
+            self.launcher_mod.install_kron4ek_wine_proton,
+        )
         return self._run_captured(
-            emit_log, lambda: self.launcher_mod.install_kron4ek_wine_proton(force=force)
+            emit_log, lambda: install_fn(force=force)
         )  # type: ignore[return-value]
 
     def redeem_invite(
@@ -684,7 +694,7 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.1"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.2"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
