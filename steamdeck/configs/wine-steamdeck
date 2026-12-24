@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# EN: Steam Deck dual-mode wrapper for ARES-35 (FirefallClient.exe) using Kron4ek wine-11.23-staging
+# (non-Proton Wine Staging, avoiding Proton 11's input/ntsync quirks):
+# - Desktop Mode (GAMESCOPE_WAYLAND_DISPLAY unset):
+#   Runs FirefallClient.exe inside a 1280x800 Wine Virtual Desktop so it avoids
+#   Steam Deck's portrait XWayland EDID (800x1280) and nested gamescope libei errors.
+# - Gaming Mode (GAMESCOPE_WAYLAND_DISPLAY set):
+#   Runs directly inside Steam's native gamescope at 1280x800.
+# - Any other Wine invocation (reg, winecfg, winetricks, etc.):
+#   Passed straight through to REAL_WINE.
+#
+# DE: Dual-Mode-Wrapper für ARES-35 (FirefallClient.exe) auf dem Steam Deck mit Kron4ek wine-11.23-staging
+# (reines Wine Staging ohne Proton-Patches, um Eingabe-/ntsync-Probleme von Proton 11 zu umgehen):
+# - Desktop Mode (GAMESCOPE_WAYLAND_DISPLAY leer): startet im virtuellen Wine-Desktop (1280x800),
+#   um das gedrehte XWayland-EDID (800x1280) und libei-Fehler bei verschachteltem gamescope zu vermeiden.
+# - Gaming Mode (GAMESCOPE_WAYLAND_DISPLAY gesetzt): startet direkt in Steams nativem gamescope.
+# - Alle übrigen Wine-Aufrufe (reg, winecfg, winetricks usw.): direkte Weiterleitung an REAL_WINE.
+REAL_WINE="/home/deck/.local/share/ares35-linux/runners/wine-11.23-staging/bin/wine"
+LOG_FILE="/home/deck/Games/ARES-35 Game/wine-steamdeck.log"
+
+if [[ "${1:-}" == *FirefallClient.exe ]]; then
+    if [[ -z "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]]; then
+        MODE="desktop-explorer"
+    else
+        MODE="direct-gamescope"
+    fi
+    {
+        echo "=== $(date -Is) mode=$MODE ==="
+        echo "GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-}"
+        echo "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"
+        echo "DISPLAY=${DISPLAY:-}"
+        echo "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}"
+        echo "SteamGameId=${SteamGameId:-}"
+        echo "STEAM_GAMEPADUI=${STEAM_GAMEPADUI:-}"
+        echo "ARGS=$*"
+    } >> "$LOG_FILE" 2>&1
+
+    if [[ "$MODE" == "desktop-explorer" ]]; then
+        exec "$REAL_WINE" explorer /desktop=ARES35,1280x800 "$@" >> "$LOG_FILE" 2>&1
+    else
+        exec "$REAL_WINE" "$@" >> "$LOG_FILE" 2>&1
+    fi
+fi
+
+exec "$REAL_WINE" "$@"

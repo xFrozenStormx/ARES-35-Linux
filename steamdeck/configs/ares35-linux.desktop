@@ -1,0 +1,10 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=ARES-35 (Firefall)
+Comment=Launch ARES-35 (Firefall) on Linux
+Exec=python3 /home/deck/Games/ARES35-Linux/ares35-linux.py gui --dir '/home/deck/Games/ARES-35 Game' --launcher '/home/deck/Games/ARES-35 Launcher/ARES35-Launcher.ps1'
+Path=/home/deck/Games/ARES-35 Game
+Icon=applications-games
+Terminal=false
+Categories=Game;

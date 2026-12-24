@@ -1,0 +1,11 @@
+// Relevanter Ausschnitt aus:
+// ~/.local/share/Steam/steamapps/common/Steam Controller Configs/<STEAM_USER_ID>/config/configset_controller_neptune.vdf
+// Hinweis: Vor der Bearbeitung Steam komplett beenden (Steam Cloud / remotecache.vdf beachten).
+
+"controller_config"
+{
+	"ares-35 (firefall)"
+	{
+		"template"		"controller_neptune_wasd.vdf"
+	}
+}

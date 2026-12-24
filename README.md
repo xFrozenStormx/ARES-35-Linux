@@ -39,6 +39,7 @@ python3 ares35-linux.py gui --dir ~/ARES35-Online
 - **English:** [README-EN.md](README-EN.md) | [GRAPHICS-TROUBLESHOOTING-EN.md](GRAPHICS-TROUBLESHOOTING-EN.md) | [Mod Manager (EN)](mod-manager/README-EN.md)
 - **Deutsch:** [README-DE.md](README-DE.md) | [GRAPHICS-TROUBLESHOOTING-DE.md](GRAPHICS-TROUBLESHOOTING-DE.md) | [Mod-Manager (DE)](mod-manager/README-DE.md)
 - **Quickstart (DE + EN):** [QUICKSTART-DE-EN.txt](QUICKSTART-DE-EN.txt)
+- **Steam Deck (Setup, Configs & Notes):** [steamdeck/README.md](steamdeck/README.md)
 
 ## Updating
 

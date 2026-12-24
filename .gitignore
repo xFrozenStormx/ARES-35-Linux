@@ -18,3 +18,9 @@ ares35-local.json
 *.log
 *.ps1
 server.cer
+
+# Steam Deck / local system configs & OS metadata
+configset_controller_neptune.vdf
+kwinrc
+.DS_Store
+Thumbs.db

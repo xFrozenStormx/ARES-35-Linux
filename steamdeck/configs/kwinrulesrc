@@ -1,0 +1,20 @@
+[$Version]
+update_info=kwinrules.upd:replace-placement-string-to-enum,kwinrules.upd:use-virtual-desktop-ids
+
+[General]
+count=1
+rules=ares35-wine-desktop
+
+[ares35-wine-desktop]
+Description=ARES-35 Wine Desktop (no fullscreen for Steam keyboard)
+fullscreen=false
+fullscreenrule=2
+noborder=true
+noborderrule=2
+position=0,0
+positionrule=2
+size=1280,800
+sizerule=2
+title=ARES35 - Wine Desktop
+titlematch=2
+types=1

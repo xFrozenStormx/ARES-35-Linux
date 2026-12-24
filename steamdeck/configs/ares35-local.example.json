@@ -1,0 +1,13 @@
+{
+  "launcher": "/home/deck/Games/ARES-35 Launcher/ARES35-Launcher.ps1",
+  "prefix": "/home/deck/Games/ARES-35 Game/.wine32-prefix",
+  "runner": "/home/deck/.local/share/ares35-linux/runners/Wine-Proton (Kron4ek) Latest/bin/wine-steamdeck",
+  "env": {
+    "WINEARCH": "win32",
+    "LC_ALL": "C",
+    "WINEDLLOVERRIDES": "d3d9=n",
+    "DXVK_CONFIG_FILE": "/home/deck/Games/ARES-35 Game/dxvk.conf",
+    "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/radeon_icd.i686.json"
+  },
+  "last_login": ""
+}
