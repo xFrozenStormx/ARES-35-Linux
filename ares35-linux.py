@@ -100,13 +100,15 @@ KRON4EK_RUNNER_DIR_NAME = "Wine-Proton (Kron4ek) Latest"
 # DE: Empfohlener Non-Proton-Runner für Steam Deck / SteamOS (getestet ohne Proton-Eingabe-/ntsync-Probleme).
 # EN: Recommended non-Proton runner for Steam Deck / SteamOS (tested without Proton input/ntsync quirks).
 KRON4EK_STEAMDECK_RUNNER_DIR_NAME = "wine-11.23-staging"
-KRON4EK_STEAMDECK_PREFERRED_TAG = "wine-11.23-staging"
+KRON4EK_STEAMDECK_PREFERRED_TAG = "11.23"
+KRON4EK_STEAMDECK_ASSET_NAME = "wine-11.23-staging-amd64.tar.xz"
+KRON4EK_STEAMDECK_TAG_API = f"https://api.github.com/repos/Kron4ek/Wine-Builds/releases/tags/{KRON4EK_STEAMDECK_PREFERRED_TAG}"
 DXVK_VERSION = "v2.6.2"
 DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/dxvk-2.6.2.tar.gz"
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.2"
+SCRIPT_VERSION = "1.5.3"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1318,68 +1320,111 @@ def _fetch_latest_kron4ek_proton_asset() -> Tuple[str, str, str, Optional[str]]:
     )
 
 
+def _pick_staging_asset_from_release(
+    rel: dict,
+    preferred_asset_low: str = "",
+) -> Optional[Tuple[str, str, str, Optional[str]]]:
+    """
+    DE: Sucht in einem einzelnen Kron4ek-Release nach einem 32-Bit-fähigen Non-Proton
+        Wine-Staging-amd64-Archiv (ohne wow64).
+    EN: Finds a non-wow64, non-Proton Wine Staging amd64 archive inside a single
+        Kron4ek release dict.
+    """
+    if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
+        return None
+    tag = str(rel.get("tag_name") or "")
+    if "proton" in tag.lower():
+        return None
+    assets = rel.get("assets") or []
+    if not isinstance(assets, list):
+        return None
+    fallback: Optional[Tuple[str, str, str, Optional[str]]] = None
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "")
+        low = name.lower()
+        if not low.endswith("-amd64.tar.xz"):
+            continue
+        if "wow64" in low or "proton" in low or "staging" not in low:
+            continue
+        url = str(asset.get("browser_download_url") or "")
+        if not url:
+            continue
+        digest_raw = str(asset.get("digest") or "")
+        sha256_hex: Optional[str] = None
+        if digest_raw.lower().startswith("sha256:"):
+            sha256_hex = digest_raw.split(":", 1)[1].strip()
+        cand = (tag, name, url, sha256_hex)
+        if preferred_asset_low and low == preferred_asset_low:
+            return cand
+        if fallback is None:
+            fallback = cand
+    return fallback
+
+
 def _fetch_kron4ek_staging_asset(
     preferred_tag: str = KRON4EK_STEAMDECK_PREFERRED_TAG,
 ) -> Tuple[str, str, str, Optional[str]]:
     """
-    DE: Ermittelt über die GitHub-API ein 32-Bit-fähiges Non-Proton Wine-Staging-amd64-Archiv
+    DE: Ermittelt über die GitHub-API das 32-Bit-fähige Non-Proton Wine-Staging-amd64-Archiv
         (ohne wow64) von Kron4ek/Wine-Builds für das Steam Deck.
-        Bevorzugt exakt `preferred_tag` (z. B. wine-11.23-staging) und fällt sonst auf das
-        neueste passende Staging-Release zurück.
-    EN: Query GitHub Releases API for a non-wow64, non-Proton Wine Staging amd64 archive
-        from Kron4ek/Wine-Builds for Steam Deck. Prefers exact `preferred_tag`
-        (e.g. wine-11.23-staging), otherwise falls back to the latest matching Staging release.
+        Fragt zuerst exakt den Release-Tag (z. B. `11.23` -> `wine-11.23-staging-amd64.tar.xz`)
+        ab und überspringt beim Fallback experimentelle `-rc`-Vorabversionen.
+    EN: Query GitHub Releases API for the non-wow64, non-Proton Wine Staging amd64 archive
+        from Kron4ek/Wine-Builds for Steam Deck. Queries the exact release tag first
+        (e.g. `11.23` -> `wine-11.23-staging-amd64.tar.xz`) and skips experimental `-rc`
+        builds during fallback.
     """
-    req = urllib.request.Request(
-        KRON4EK_RELEASES_API,
-        headers={
-            "User-Agent": "ARES35-Linux-Launcher/1.0",
-            "Accept": "application/vnd.github+json",
-        },
-    )
+    headers = {
+        "User-Agent": "ARES35-Linux-Launcher/1.0",
+        "Accept": "application/vnd.github+json",
+    }
+    preferred_raw = preferred_tag.strip()
+    preferred_low = preferred_raw.lower()
+    if preferred_low.startswith("wine-") and preferred_low.endswith("-staging"):
+        preferred_ver = preferred_low[len("wine-") : -len("-staging")]
+    else:
+        preferred_ver = preferred_low
+    preferred_asset_low = f"wine-{preferred_ver}-staging-amd64.tar.xz" if preferred_ver else ""
+
+    # 1. Exact release tag lookup (works even if older than the latest 30 releases)
+    if preferred_ver:
+        tag_url = f"https://api.github.com/repos/Kron4ek/Wine-Builds/releases/tags/{urllib.parse.quote(preferred_ver)}"
+        try:
+            req_tag = urllib.request.Request(tag_url, headers=headers)
+            with urllib.request.urlopen(req_tag, timeout=30) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            exact = _pick_staging_asset_from_release(rel, preferred_asset_low=preferred_asset_low)
+            if exact is not None:
+                return exact
+        except Exception:
+            pass
+
+    # 2. Fallback: scan releases list, preferring exact asset match and skipping -rc builds
+    req = urllib.request.Request(KRON4EK_RELEASES_API, headers=headers)
     with urllib.request.urlopen(req, timeout=30) as resp:
         releases = json.loads(resp.read().decode("utf-8"))
 
     if not isinstance(releases, list):
         raise RuntimeError("Unexpected response from GitHub API (Kron4ek/Wine-Builds).")
 
-    preferred_low = preferred_tag.strip().lower()
     fallback_match: Optional[Tuple[str, str, str, Optional[str]]] = None
-
     for rel in releases:
         if not isinstance(rel, dict):
             continue
-        if rel.get("draft") or rel.get("prerelease"):
+        tag = str(rel.get("tag_name") or "").lower()
+        cand = _pick_staging_asset_from_release(rel, preferred_asset_low=preferred_asset_low)
+        if cand is None:
             continue
-        tag = str(rel.get("tag_name") or "")
-        tag_low = tag.lower()
-        if "proton" in tag_low:
+        cand_tag, cand_name, _, _ = cand
+        if preferred_ver and (cand_tag.lower() == preferred_ver or cand_name.lower() == preferred_asset_low):
+            return cand
+        # Skip experimental release candidates (e.g. 12.0-rc2) for automatic Steam Deck fallback
+        if "-rc" in tag or "-rc" in cand_name.lower():
             continue
-        assets = rel.get("assets") or []
-        if not isinstance(assets, list):
-            continue
-
-        for asset in assets:
-            if not isinstance(asset, dict):
-                continue
-            name = str(asset.get("name") or "")
-            low = name.lower()
-            if not low.endswith("-amd64.tar.xz"):
-                continue
-            if "wow64" in low or "proton" in low or "staging" not in low:
-                continue
-            url = str(asset.get("browser_download_url") or "")
-            if not url:
-                continue
-            digest_raw = str(asset.get("digest") or "")
-            sha256_hex: Optional[str] = None
-            if digest_raw.lower().startswith("sha256:"):
-                sha256_hex = digest_raw.split(":", 1)[1].strip()
-            candidate = (tag, name, url, sha256_hex)
-            if preferred_low and tag_low == preferred_low:
-                return candidate
-            if fallback_match is None:
-                fallback_match = candidate
+        if fallback_match is None:
+            fallback_match = cand
 
     if fallback_match is not None:
         return fallback_match
@@ -1562,10 +1607,30 @@ def install_kron4ek_wine_staging(
     wine_bin = target_dir / "bin" / "wine"
 
     if wine_bin.is_file() and not force:
-        print(f"Recommended Steam Deck runner already installed: {wine_bin}")
-        return wine_bin
+        # DE: Falls v1.5.2 versehentlich ein -rc-Build (z. B. 12.0-rc2) in diesen Ordner gelegt hat,
+        #     automatisch durch das echte wine-11.23-staging ersetzen.
+        # EN: If v1.5.2 mistakenly installed an -rc build (e.g. 12.0-rc2) into this folder,
+        #     automatically replace it with the real wine-11.23-staging release.
+        meta_path = target_dir / ".ares35-runner.json"
+        needs_repair = False
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                inst_tag = str(meta.get("tag") or "").lower()
+                inst_asset = str(meta.get("asset") or "").lower()
+                if "-rc" in inst_tag or "-rc" in inst_asset:
+                    print(
+                        f"Detected experimental Wine build ({meta.get('asset') or meta.get('tag')}) "
+                        f"in {target_dir} – replacing with {KRON4EK_STEAMDECK_ASSET_NAME}..."
+                    )
+                    needs_repair = True
+            except Exception:
+                pass
+        if not needs_repair:
+            print(f"Recommended Steam Deck runner already installed: {wine_bin}")
+            return wine_bin
 
-    print(f"Checking GitHub for Steam Deck recommended runner ({KRON4EK_STEAMDECK_PREFERRED_TAG})...")
+    print(f"Checking GitHub for Steam Deck recommended runner ({KRON4EK_STEAMDECK_RUNNER_DIR_NAME})...")
     tag, asset_name, download_url, sha256_hex = _fetch_kron4ek_staging_asset()
     print(f"Found: {tag} ({asset_name})")
     return _install_kron4ek_archive(target_dir, tag, asset_name, download_url, sha256_hex)
@@ -2776,7 +2841,7 @@ def play_game(
             "(can cause blank blue Wine desktop / input freeze). Skipping 'explorer /desktop' wrapper."
         )
         print(
-            f"[Steam Deck] Recommended runner: Kron4ek {KRON4EK_STEAMDECK_PREFERRED_TAG} (non-Proton Staging). "
+            f"[Steam Deck] Recommended runner: Kron4ek {KRON4EK_STEAMDECK_RUNNER_DIR_NAME} (non-Proton Staging). "
             "Install with: python3 ares35-linux.py install-runner"
         )
     elif launch_mode != "desktop-default":
@@ -3427,7 +3492,7 @@ def select_runner(explicit: Optional[str]) -> Tuple[pathlib.Path, str]:
     #     to avoid Proton input/ntsync quirks. On Desktop Linux the order stays unchanged.
     if detect_steam_deck()[0]:
         for name, path, kind in runners:
-            if kind == "wine" and KRON4EK_STEAMDECK_PREFERRED_TAG in name.lower() and "wow64" not in name.lower():
+            if kind == "wine" and KRON4EK_STEAMDECK_RUNNER_DIR_NAME.lower() in name.lower() and "wow64" not in name.lower():
                 return path, kind
         for name, path, kind in runners:
             if kind == "wine" and is_steamdeck_staging_runner_name(name):
@@ -3476,7 +3541,7 @@ def ensure_recommended_runner(
     on_deck = detect_steam_deck()[0]
     if on_deck:
         for name, path, kind in runners:
-            if kind == "wine" and KRON4EK_STEAMDECK_PREFERRED_TAG in name.lower() and "wow64" not in name.lower():
+            if kind == "wine" and KRON4EK_STEAMDECK_RUNNER_DIR_NAME.lower() in name.lower() and "wow64" not in name.lower():
                 return path, kind
         for name, path, kind in runners:
             if kind == "wine" and is_steamdeck_staging_runner_name(name):
@@ -5355,7 +5420,7 @@ def main() -> int:
         print("4) Set up 32-bit Wine prefix, shader DLLs & certificate")
         print("5) Configure hardware & DXVK v2.6.2")
         if detect_steam_deck()[0]:
-            print(f"6) Install recommended Steam Deck runner 'Kron4ek {KRON4EK_STEAMDECK_PREFERRED_TAG}' (non-Proton)")
+            print(f"6) Install recommended Steam Deck runner 'Kron4ek {KRON4EK_STEAMDECK_RUNNER_DIR_NAME}' (non-Proton)")
         else:
             print("6) Install recommended runner 'Wine-Proton (Kron4ek) Latest'")
         print("7) Launch game (Play)")
