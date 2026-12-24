@@ -46,7 +46,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +102,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.0"
+SCRIPT_VERSION = "1.5.1"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1720,6 +1720,317 @@ def find_steam_client_dir() -> pathlib.Path:
     return home / ".local/share/Steam"
 
 
+# ---------------------------------------------------------------------------
+# DE: Automatische Steam-Deck-Erkennung & zielgerichtete Steam-Deck-Fixes
+#     (bleiben auf normalem Desktop-Linux vollständig inaktiv)
+# EN: Automatic Steam Deck detection & targeted Steam Deck fixes
+#     (completely inactive on regular Desktop Linux)
+# ---------------------------------------------------------------------------
+
+_STEAMDECK_PRODUCTS = ("jupiter", "galileo")
+_STEAMDECK_RES_RE = re.compile(r"^\d{3,5}x\d{3,5}$")
+
+
+def _read_small_text(path: pathlib.Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return ""
+
+
+def _parse_os_release(path: pathlib.Path) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    text = _read_small_text(path)
+    if not text:
+        return values
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip().strip('"').strip("'")
+        values[k.strip()] = v.lower()
+    return values
+
+
+def detect_steam_deck(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    dmi_dir: Optional[pathlib.Path] = None,
+    os_release_path: Optional[pathlib.Path] = None,
+) -> Tuple[bool, str]:
+    """
+    DE: Erkennt zuverlässig, ob das Skript auf einem Steam Deck (LCD/Jupiter oder OLED/Galileo) läuft.
+        Auf normalem Desktop-Linux (auch mit AMD-GPU oder Gamescope) wird False zurückgegeben.
+        Über ARES35_FORCE_STEAMDECK=1/0 lässt sich die Erkennung explizit überschreiben.
+    EN: Reliably detects whether the script is running on a Steam Deck (LCD/Jupiter or OLED/Galileo).
+        Returns False on regular Desktop Linux (including AMD GPUs or standalone Gamescope).
+        Can be explicitly overridden via ARES35_FORCE_STEAMDECK=1/0.
+    """
+    active_env = os.environ if env is None else env
+    override = str(active_env.get("ARES35_FORCE_STEAMDECK", "")).strip().lower()
+    if override in ("1", "true", "yes", "on"):
+        return True, "env:ARES35_FORCE_STEAMDECK=1"
+    if override in ("0", "false", "no", "off"):
+        return False, "env:ARES35_FORCE_STEAMDECK=0"
+
+    dmi = pathlib.Path("/sys/devices/virtual/dmi/id") if dmi_dir is None else dmi_dir
+    product = _read_small_text(dmi / "product_name")
+    board_vendor = _read_small_text(dmi / "board_vendor")
+    sys_vendor = _read_small_text(dmi / "sys_vendor")
+    is_valve = any(v.lower() == "valve" for v in (board_vendor, sys_vendor))
+    if is_valve and product.lower().startswith(_STEAMDECK_PRODUCTS):
+        vendor = "Valve"
+        return True, f"dmi:{vendor}/{product}"
+
+    os_rel_file = pathlib.Path("/etc/os-release") if os_release_path is None else os_release_path
+    os_rel = _parse_os_release(os_rel_file)
+    if os_rel.get("ID") == "steamos" and os_rel.get("VARIANT_ID") == "steamdeck":
+        return True, "os-release:steamos/steamdeck"
+
+    return False, ""
+
+
+def is_steam_deck() -> bool:
+    """
+    DE: Kurzform von detect_steam_deck() -> bool.
+    EN: Shorthand for detect_steam_deck() -> bool.
+    """
+    return detect_steam_deck()[0]
+
+
+def is_steam_deck_gaming_mode(env: Optional[Mapping[str, str]] = None) -> bool:
+    """
+    DE: Prüft, ob die aktuelle Sitzung im Steam Gaming Mode (nativem Gamescope / GamepadUI) läuft.
+    EN: Checks whether the current session runs inside Steam Gaming Mode (native Gamescope / GamepadUI).
+    """
+    active_env = os.environ if env is None else env
+    return bool(active_env.get("GAMESCOPE_WAYLAND_DISPLAY")) or str(active_env.get("STEAM_GAMEPADUI", "")).strip() == "1"
+
+
+def ensure_steamdeck_x11_driver_reg(
+    install_dir: pathlib.Path,
+    prefix_dir: pathlib.Path,
+    runner_path: pathlib.Path,
+    runner_kind: str,
+    env: Dict[str, str],
+) -> bool:
+    """
+    DE: Setzt auf dem Steam Deck UseTakeFocus="N" und GrabFullscreen="N" in der Wine-Registry,
+        um XWayland/KDE-Fokusprobleme zu beheben (idempotent per Marker-Datei).
+        Auf normalem Desktop-Linux wird nichts geändert.
+    EN: On Steam Deck, sets UseTakeFocus="N" and GrabFullscreen="N" in the Wine registry
+        to fix XWayland/KDE focus issues (idempotent via marker file).
+        No-op on regular Desktop Linux.
+    """
+    if not detect_steam_deck(env=env)[0]:
+        return False
+    marker = prefix_dir / ".ares35-steamdeck-x11-reg-installed"
+    if marker.is_file():
+        return False
+
+    reg_file = prefix_dir / "ares35-steamdeck-x11-driver.reg"
+    reg_text = (
+        "Windows Registry Editor Version 5.00\r\n\r\n"
+        "[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n"
+        '"UseTakeFocus"="N"\r\n'
+        '"GrabFullscreen"="N"\r\n'
+    )
+    try:
+        prefix_dir.mkdir(parents=True, exist_ok=True)
+        reg_file.write_text(reg_text, encoding="ascii")
+        proc = run_in_prefix(
+            runner_path,
+            runner_kind,
+            env,
+            ["regedit.exe", "/s", to_wine_path(reg_file)],
+            cwd=install_dir,
+        )
+        proc.wait()
+        if proc.returncode == 0:
+            marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
+            print("[Steam Deck] Applied Wine X11 Driver focus fix (UseTakeFocus=N, GrabFullscreen=N).")
+            return True
+        print(f"[Steam Deck] Note: Wine X11 Driver registry import exited with code {proc.returncode}.")
+    except Exception as exc:
+        print(f"[Steam Deck] Note: Could not apply Wine X11 Driver registry fix: {exc}", file=sys.stderr)
+    return False
+
+
+def ensure_steamdeck_game_configs(
+    prefix_dir: pathlib.Path,
+    runner_kind: str,
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> List[pathlib.Path]:
+    """
+    DE: Kopiert auf dem Steam Deck einmalig die Vorlagen settings.con und videosettings.ini
+        (1280x800, Borderless) ins Wine/Proton-Benutzerprofil, falls sie dort noch fehlen.
+        Bestehende Benutzereinstellungen werden niemals überschrieben.
+    EN: On Steam Deck, copies the settings.con and videosettings.ini templates (1280x800, borderless)
+        into the Wine/Proton user profile only if missing. Never overwrites existing user settings.
+    """
+    active_env = os.environ if env is None else env
+    if not detect_steam_deck(env=active_env)[0]:
+        return []
+    src_dir = pathlib.Path(__file__).resolve().parent / "steamdeck" / "configs"
+    if not src_dir.is_dir():
+        return []
+
+    if runner_kind == "proton":
+        # DE: Proton legt drive_c unterhalb von pfx/ in STEAM_COMPAT_DATA_PATH ab.
+        # EN: Proton stores drive_c under pfx/ inside STEAM_COMPAT_DATA_PATH.
+        wine_root = prefix_dir / "pfx"
+        if not wine_root.is_dir():
+            return []
+        win_user = "steamuser"
+    else:
+        wine_root = prefix_dir
+        preferred_user = active_env.get("USER") or pathlib.Path.home().name or "deck"
+        users_dir = wine_root / "drive_c" / "users"
+        win_user = preferred_user
+        if users_dir.is_dir() and not (users_dir / preferred_user).is_dir():
+            existing_users = sorted(
+                p.name
+                for p in users_dir.iterdir()
+                if p.is_dir() and not p.is_symlink() and p.name.lower() != "public"
+            )
+            if existing_users:
+                win_user = existing_users[0]
+
+    dst_dir = wine_root / "drive_c" / "users" / win_user / "AppData" / "Local" / "Red 5 Studios" / "ARES35-Online"
+    copied: List[pathlib.Path] = []
+    for name in ("settings.con", "videosettings.ini"):
+        src = src_dir / name
+        dst = dst_dir / name
+        if src.is_file() and not dst.is_file():
+            try:
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                copied.append(dst)
+                print(f"[Steam Deck] Installed default {name} -> {dst}")
+            except OSError as exc:
+                print(f"[Steam Deck] Note: Could not copy {name}: {exc}", file=sys.stderr)
+    return copied
+
+
+def _parse_kde_ini_sections(text: str) -> Dict[str, Dict[str, str]]:
+    """
+    DE: Minimaler sektionsbewusster Parser für KDE-INI-Dateien (kwinrc/kwinrulesrc).
+        Ignoriert Kommentare (#/;) und unterstützt duplicate keys sowie [$Version]-Blöcke.
+    EN: Minimal section-aware parser for KDE INI files (kwinrc/kwinrulesrc).
+        Ignores comments (#/;) and handles duplicate keys and [$Version] blocks safely.
+    """
+    sections: Dict[str, Dict[str, str]] = {}
+    current = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].strip()
+            sections.setdefault(current, {})
+            continue
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        sections.setdefault(current, {})[key.strip().lower()] = val.strip()
+    return sections
+
+
+def check_steamdeck_kwin_hints(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    config_dir: Optional[pathlib.Path] = None,
+    dmi_dir: Optional[pathlib.Path] = None,
+    os_release_path: Optional[pathlib.Path] = None,
+) -> List[str]:
+    """
+    DE: Reine Leseprüfung für optionale KDE/KWin-Einstellungen im Steam Deck Desktop Mode.
+        Verändert keine globalen Benutzerdateien automatisch.
+    EN: Read-only check for optional KDE/KWin settings in Steam Deck Desktop Mode.
+        Never modifies global user config files automatically.
+    """
+    active_env = os.environ if env is None else env
+    is_deck, _ = detect_steam_deck(env=active_env, dmi_dir=dmi_dir, os_release_path=os_release_path)
+    if not is_deck or is_steam_deck_gaming_mode(active_env):
+        return []
+    if config_dir is not None:
+        cfg_root = config_dir
+    else:
+        xdg_cfg = str(active_env.get("XDG_CONFIG_HOME", "")).strip()
+        cfg_root = pathlib.Path(xdg_cfg) if xdg_cfg else (pathlib.Path.home() / ".config")
+    hints: List[str] = []
+    kwinrc_sections = _parse_kde_ini_sections(_read_small_text(cfg_root / "kwinrc"))
+    xwayland_eis = kwinrc_sections.get("Xwayland", {}).get("xwaylandeisnoprompt", "").lower()
+    if xwayland_eis != "true":
+        hints.append(
+            "[Steam Deck] Tip for STEAM+X keyboard in Desktop Mode: add XwaylandEisNoPrompt=true "
+            "under [Xwayland] in ~/.config/kwinrc (see steamdeck/configs/kwinrc-xwayland.snippet.ini) "
+            "and run: qdbus6 org.kde.KWin /KWin reconfigure"
+        )
+    kwinrules_sections = _parse_kde_ini_sections(_read_small_text(cfg_root / "kwinrulesrc"))
+    has_wine_desktop_rule = any(
+        sec.get("title", "") == "ARES35 - Wine Desktop"
+        for name, sec in kwinrules_sections.items()
+        if name not in ("", "$Version", "General")
+    )
+    if not has_wine_desktop_rule:
+        hints.append(
+            "[Steam Deck] Tip for clean 1280x800 Wine Desktop window: see "
+            "steamdeck/configs/kwinrulesrc for the optional KWin window rule."
+        )
+    return hints
+
+
+def build_game_launch_cmd(
+    exe: pathlib.Path,
+    game_args: List[str],
+    runner_path: pathlib.Path,
+    runner_kind: str,
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    dmi_dir: Optional[pathlib.Path] = None,
+    os_release_path: Optional[pathlib.Path] = None,
+) -> Tuple[List[str], str]:
+    """
+    DE: Baut die Startbefehlszeile für FirefallClient.exe.
+        - Desktop-Linux: unverändert [exe, *game_args].
+        - Steam Deck + manuelles wine-steamdeck-Wrapper-Skript: unverändert (kein doppeltes Wrapping).
+        - Steam Deck Gaming Mode (Gamescope): direkter Start in Steams nativem Gamescope.
+        - Steam Deck Desktop Mode (Wine): Start in 'explorer /desktop=ARES35,1280x800'
+          (vermeidet Hochformat-XWayland-EDID 800x1280 und verschachteltes Gamescope/libei).
+    EN: Builds the launch command line for FirefallClient.exe.
+        - Desktop Linux: unchanged [exe, *game_args].
+        - Steam Deck + manual wine-steamdeck wrapper: unchanged (avoids double wrapping).
+        - Steam Deck Gaming Mode (Gamescope): direct launch inside Steam's native Gamescope.
+        - Steam Deck Desktop Mode (Wine): launches inside 'explorer /desktop=ARES35,1280x800'
+          (avoids portrait XWayland EDID 800x1280 and nested Gamescope/libei issues).
+    """
+    base_cmd = [str(exe)] + list(game_args)
+    active_env = os.environ if env is None else env
+    is_deck, _ = detect_steam_deck(env=active_env, dmi_dir=dmi_dir, os_release_path=os_release_path)
+    if not is_deck:
+        return base_cmd, "desktop-default"
+    if runner_path.name == "wine-steamdeck":
+        return base_cmd, "steamdeck-wrapper"
+    if is_steam_deck_gaming_mode(active_env):
+        return base_cmd, "steamdeck-gamescope"
+    if str(active_env.get("ARES35_STEAMDECK_DESKTOP", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return base_cmd, "steamdeck-desktop-explorer-disabled"
+    if runner_kind != "wine":
+        return base_cmd, "desktop-default"
+
+    res = str(active_env.get("ARES35_STEAMDECK_RES", "1280x800")).strip()
+    if _STEAMDECK_RES_RE.fullmatch(res):
+        w_str, h_str = res.split("x", 1)
+        if not (320 <= int(w_str) <= 7680 and 240 <= int(h_str) <= 4320):
+            res = "1280x800"
+    else:
+        res = "1280x800"
+    return ["explorer", f"/desktop=ARES35,{res}"] + base_cmd, "steamdeck-desktop-explorer"
+
+
 def prepare_ca_bundle(install_dir: pathlib.Path, prefix_dir: pathlib.Path) -> Optional[pathlib.Path]:
     """
     DE: Kombiniert das Linux-System-CA-Bundle mit server.cer (DER -> PEM) für GnuTLS/Schannel.
@@ -2039,6 +2350,14 @@ def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_pat
                 f"    WINE=\"{runner_path}\" WINEARCH=win32 WINEPREFIX=\"{prefix_dir}\" winetricks -q {' '.join(needed_verbs)}"
             )
 
+    # DE: Optionale Steam-Deck-Fixes (nur aktiv, wenn ein Steam Deck erkannt wird).
+    # EN: Optional Steam Deck fixes (only active when a Steam Deck is detected).
+    is_deck, deck_reason = detect_steam_deck(env=env)
+    if is_deck:
+        print(f"[Steam Deck] Detected ({deck_reason}) – applying Steam Deck prefix defaults.")
+        ensure_steamdeck_x11_driver_reg(install_dir, prefix_dir, runner_path, runner_kind, env)
+        ensure_steamdeck_game_configs(prefix_dir, runner_kind, env=env)
+
     # Check if Play.ps1 / Setup.ps1 exist and show any notable launch args
     play_ps1 = install_dir / "Play.ps1"
     if play_ps1.is_file():
@@ -2227,6 +2546,20 @@ def play_game(
         "--envmnemonic=beta-1688",
         "--envname=beta",
     ] + extra_args
+    # DE: Steam-Deck-Erkennung – Fixes werden ausschließlich auf dem Steam Deck angewendet.
+    # EN: Steam Deck detection – fixes are strictly applied only on a Steam Deck.
+    is_deck, deck_reason = detect_steam_deck(env=env)
+    if is_deck:
+        print(f"[Steam Deck] Detected ({deck_reason}).")
+        ensure_steamdeck_x11_driver_reg(install_dir, prefix_dir, runner_path, runner_kind, env)
+        ensure_steamdeck_game_configs(prefix_dir, runner_kind, env=env)
+        for hint in check_steamdeck_kwin_hints(env=env):
+            print(hint)
+
+    launch_cmd, launch_mode = build_game_launch_cmd(exe, game_args, runner_path, runner_kind, env=env)
+    if launch_mode != "desktop-default":
+        print(f"[Steam Deck] Launch mode: {launch_mode}")
+
     log_file = (install_dir / "ares35-debug.log") if debug else None
     if log_file:
         print(f"Writing debug log to: {log_file}")
@@ -2236,7 +2569,7 @@ def play_game(
         runner_path,
         runner_kind,
         env,
-        [str(exe)] + game_args,
+        launch_cmd,
         cwd=exe.parent,
         wait_children=True,
         log_file=log_file,
@@ -2628,7 +2961,56 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
     else:
         print("  [INFO] No ARES35-Launcher.ps1 specified – skipping config test.")
 
-    # 4. Detect runners
+    # 4. Steam Deck detection & launch command gating (offline, synthetic fixtures)
+    with tempfile.TemporaryDirectory() as td:
+        td_path = pathlib.Path(td)
+        fake_dmi_lcd = td_path / "dmi_lcd"
+        fake_dmi_lcd.mkdir()
+        (fake_dmi_lcd / "board_vendor").write_text("Valve\n", encoding="utf-8")
+        (fake_dmi_lcd / "product_name").write_text("Jupiter\n", encoding="utf-8")
+
+        fake_dmi_oled = td_path / "dmi_oled"
+        fake_dmi_oled.mkdir()
+        (fake_dmi_oled / "sys_vendor").write_text("Valve\n", encoding="utf-8")
+        (fake_dmi_oled / "product_name").write_text("Galileo\n", encoding="utf-8")
+
+        fake_dmi_desktop = td_path / "dmi_desktop"
+        fake_dmi_desktop.mkdir()
+        (fake_dmi_desktop / "board_vendor").write_text("ASUSTeK COMPUTER INC.\n", encoding="utf-8")
+        (fake_dmi_desktop / "product_name").write_text("ROG STRIX B550\n", encoding="utf-8")
+
+        fake_os_deck = td_path / "os_deck"
+        fake_os_deck.write_text('ID=steamos\nVARIANT_ID="steamdeck"\n', encoding="utf-8")
+        fake_os_desktop = td_path / "os_desktop"
+        fake_os_desktop.write_text("ID=fedora\nVARIANT_ID=workstation\n", encoding="utf-8")
+
+        assert detect_steam_deck(env={}, dmi_dir=fake_dmi_lcd, os_release_path=fake_os_desktop)[0] is True
+        assert detect_steam_deck(env={}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)[0] is True
+        assert detect_steam_deck(env={}, dmi_dir=fake_dmi_desktop, os_release_path=fake_os_deck)[0] is True
+        assert detect_steam_deck(env={}, dmi_dir=fake_dmi_desktop, os_release_path=fake_os_desktop)[0] is False
+        assert detect_steam_deck(env={"ARES35_FORCE_STEAMDECK": "1"}, dmi_dir=fake_dmi_desktop, os_release_path=fake_os_desktop)[0] is True
+        assert detect_steam_deck(env={"ARES35_FORCE_STEAMDECK": "0"}, dmi_dir=fake_dmi_lcd, os_release_path=fake_os_deck)[0] is False
+
+        dummy_exe = pathlib.Path("/tmp/FirefallClient.exe")
+        dummy_args = ["--app=Firefall"]
+        # Desktop Linux stays untouched
+        cmd_d, mode_d = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={}, dmi_dir=fake_dmi_desktop, os_release_path=fake_os_desktop)
+        assert mode_d == "desktop-default" and cmd_d == [str(dummy_exe), "--app=Firefall"]
+        # Steam Deck Desktop Mode wraps in explorer virtual desktop
+        cmd_sd, mode_sd = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
+        assert mode_sd == "steamdeck-desktop-explorer" and cmd_sd[:2] == ["explorer", "/desktop=ARES35,1280x800"]
+        # Steam Deck Gaming Mode launches directly in Gamescope
+        cmd_gm, mode_gm = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
+        assert mode_gm == "steamdeck-gamescope" and cmd_gm == [str(dummy_exe), "--app=Firefall"]
+        # Existing manual wine-steamdeck wrapper is never double-wrapped
+        cmd_wr, mode_wr = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/home/deck/bin/wine-steamdeck"), "wine", env={}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
+        assert mode_wr == "steamdeck-wrapper" and cmd_wr == [str(dummy_exe), "--app=Firefall"]
+        # Explicit opt-out disables virtual desktop wrapper
+        cmd_off, mode_off = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={"ARES35_STEAMDECK_DESKTOP": "0"}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
+        assert mode_off == "steamdeck-desktop-explorer-disabled" and cmd_off == [str(dummy_exe), "--app=Firefall"]
+    print("  [OK] Steam Deck detection & launch-mode gating")
+
+    # 5. Detect runners
     runners = detect_runners()
     print(f"  [OK] Found {len(runners)} Proton/Wine runner(s)" + (f" (default: {runners[0][0]})" if runners else ""))
     print("Self-test passed!")

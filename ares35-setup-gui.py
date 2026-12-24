@@ -684,7 +684,7 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.0"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.1"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
