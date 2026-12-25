@@ -108,7 +108,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.4"
+SCRIPT_VERSION = "1.5.5"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -2763,6 +2763,262 @@ def _resolve_winetricks_command(
     return None, "none"
 
 
+def _prefix_windows_32_dir(prefix_dir: pathlib.Path, runner_kind: str = "wine") -> Optional[pathlib.Path]:
+    """
+    DE: Gibt das 32-Bit-Windows-Systemverzeichnis eines Wine-/Proton-Prefix zurück
+        (syswow64 bei 64-Bit-Prefix, sonst system32; berücksichtigt pfx/ für Proton).
+    EN: Return the 32-bit Windows system directory of a Wine/Proton prefix
+        (syswow64 on 64-bit prefixes, otherwise system32; handles pfx/ for Proton).
+    """
+    roots: List[pathlib.Path] = []
+    if runner_kind == "proton":
+        roots.append(prefix_dir / "pfx" / "drive_c" / "windows")
+        roots.append(prefix_dir / "drive_c" / "windows")
+    else:
+        roots.append(prefix_dir / "drive_c" / "windows")
+        roots.append(prefix_dir / "pfx" / "drive_c" / "windows")
+    for win_dir in roots:
+        if not win_dir.is_dir():
+            continue
+        syswow64 = win_dir / "syswow64"
+        if syswow64.is_dir():
+            return syswow64
+        sys32 = win_dir / "system32"
+        if sys32.is_dir():
+            return sys32
+    return None
+
+
+def _is_native_windows_dll(dll_path: pathlib.Path, min_size: int = 200_000) -> bool:
+    """
+    DE: Prüft, ob eine DLL-Datei eine echte native Windows-PE-DLL ist (kein Wine-Builtin/Placeholder).
+    EN: Check whether a DLL file is a genuine native Windows PE DLL (not a Wine builtin/placeholder).
+    """
+    try:
+        if not dll_path.is_file():
+            return False
+        if dll_path.stat().st_size < min_size:
+            return False
+        with dll_path.open("rb") as fh:
+            head = fh.read(4096)
+        if not head.startswith(b"MZ"):
+            return False
+        if b"Wine builtin DLL" in head or b"Wine placeholder DLL" in head:
+            return False
+        return True
+    except OSError:
+        return False
+
+
+def _winedlloverrides_get_mode(overrides_val: str, dll_stem: str) -> Optional[str]:
+    """
+    DE: Gibt den konfigurierten Modus für eine DLL in WINEDLLOVERRIDES zurück (oder None, falls nicht gesetzt).
+    EN: Return the configured mode for a DLL in WINEDLLOVERRIDES (or None if not present).
+    """
+    target = dll_stem.strip().lower().removesuffix(".dll")
+    for entry in str(overrides_val or "").split(";"):
+        entry = entry.strip()
+        if not entry or "=" not in entry:
+            continue
+        names_part, mode_part = entry.split("=", 1)
+        mode_clean = mode_part.strip().lower().replace(" ", "")
+        for raw_name in names_part.split(","):
+            norm_name = raw_name.strip().lower().lstrip("*").removesuffix(".dll")
+            if norm_name == target:
+                return mode_clean
+    return None
+
+
+def _winedlloverrides_has_native(overrides_val: str, dll_stem: str) -> bool:
+    """
+    DE: Prüft, ob WINEDLLOVERRIDES die angegebene DLL auf 'native' (n oder n,b) setzt.
+    EN: Check whether WINEDLLOVERRIDES configures the given DLL as 'native' (n or n,b).
+    """
+    mode_clean = _winedlloverrides_get_mode(overrides_val, dll_stem)
+    return mode_clean in ("n", "native", "n,b", "native,builtin")
+
+
+def _merge_winedlloverride(existing: str, dll_stem: str, mode: str = "n,b") -> str:
+    """
+    DE: Ergänzt oder ersetzt einen Eintrag in WINEDLLOVERRIDES, ohne andere Overrides (z. B. d3d9=n)
+        oder bereits native Einträge (z. B. d3dcompiler_43=n) zu überschreiben.
+    EN: Append or replace an entry in WINEDLLOVERRIDES without overwriting other overrides (e.g. d3d9=n)
+        or existing native entries (e.g. d3dcompiler_43=n).
+    """
+    target = dll_stem.strip().lower().removesuffix(".dll")
+    current = str(existing or "").strip().strip(";")
+    if not current:
+        return f"{target}={mode}"
+    if _winedlloverrides_has_native(current, target):
+        return current
+    # DE: Konfliktierende nicht-native Einträge (z. B. d3dcompiler_43=b oder d3d9,d3dcompiler_43=b)
+    #     bereinigen, damit der angehängte native-Override in Wine eindeutig greift.
+    # EN: Strip conflicting non-native entries (e.g. d3dcompiler_43=b or d3d9,d3dcompiler_43=b)
+    #     so the appended native override takes effect unambiguously in Wine.
+    kept_entries: List[str] = []
+    for entry in current.split(";"):
+        entry_stripped = entry.strip()
+        if not entry_stripped:
+            continue
+        if "=" not in entry_stripped:
+            kept_entries.append(entry_stripped)
+            continue
+        names_part, mode_part = entry_stripped.split("=", 1)
+        remaining_names = [
+            raw_name.strip()
+            for raw_name in names_part.split(",")
+            if raw_name.strip()
+            and raw_name.strip().lower().lstrip("*").removesuffix(".dll") != target
+        ]
+        if remaining_names:
+            kept_entries.append(f"{','.join(remaining_names)}={mode_part.strip()}")
+    kept_entries.append(f"{target}={mode}")
+    return ";".join(kept_entries)
+
+
+def _has_dll_override_in_user_reg(
+    prefix_dir: pathlib.Path,
+    dll_stem: str,
+    runner_kind: str = "wine",
+) -> bool:
+    """
+    DE: Prüft in user.reg unter [Software\\Wine\\DllOverrides], ob die DLL auf native steht.
+    EN: Check user.reg under [Software\\Wine\\DllOverrides] for a native override of the DLL.
+    """
+    candidates = (
+        [prefix_dir / "pfx" / "user.reg", prefix_dir / "user.reg"]
+        if runner_kind == "proton"
+        else [prefix_dir / "user.reg", prefix_dir / "pfx" / "user.reg"]
+    )
+    target = dll_stem.strip().lower().removesuffix(".dll")
+    for reg_path in candidates:
+        if not reg_path.is_file():
+            continue
+        try:
+            text = reg_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        in_section = False
+        matched_val: Optional[str] = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("[") and "]" in stripped:
+                header = stripped.split("]", 1)[0][1:].strip().lower()
+                in_section = header == "software\\\\wine\\\\dlloverrides"
+                continue
+            if not in_section or "=" not in stripped or stripped.startswith(";"):
+                continue
+            key_part, val_part = stripped.split("=", 1)
+            key_norm = key_part.strip().strip('"').lstrip("*").lower().removesuffix(".dll")
+            val_norm = val_part.strip().strip('"').lower().replace(" ", "")
+            if key_norm == target:
+                matched_val = val_norm
+        if matched_val is not None:
+            return matched_val in ("native", "native,builtin", "n", "n,b")
+    return False
+
+
+def check_prefix_native_dx9_dlls(
+    prefix_dir: pathlib.Path,
+    runner_kind: str = "wine",
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> Dict[str, object]:
+    """
+    DE: Prüft, ob die nativen 32-Bit-DX9-Shader-DLLs (d3dcompiler_43.dll, d3dx9_43.dll)
+        im Prefix installiert sind und ob d3dcompiler_43 auf 'native' steht.
+        WINEDLLOVERRIDES hat dabei wie in Wine Vorrang vor user.reg.
+        Fehlt natives d3dcompiler_43, nutzt Wine seinen Builtin-Compiler über vkd3d-shader
+        (D3DCompile2VKD3D), was beim Spielstart zu 'd3dbc_operand_from_vsir' / OOM-Crash führt.
+    EN: Check whether native 32-bit DX9 shader DLLs (d3dcompiler_43.dll, d3dx9_43.dll)
+        are installed in the prefix and whether d3dcompiler_43 is overridden to 'native'.
+        WINEDLLOVERRIDES takes precedence over user.reg, matching Wine's runtime behavior.
+        Without native d3dcompiler_43, Wine falls back to its builtin vkd3d-shader compiler
+        (D3DCompile2VKD3D), causing 'd3dbc_operand_from_vsir' / OOM crashes on startup.
+    """
+    sys_dir = _prefix_windows_32_dir(prefix_dir, runner_kind)
+    has_d3dcompiler = bool(sys_dir and _is_native_windows_dll(sys_dir / "d3dcompiler_43.dll"))
+    has_d3dx9 = bool(sys_dir and _is_native_windows_dll(sys_dir / "d3dx9_43.dll"))
+    active_env = os.environ if env is None else env
+    env_overrides = str(active_env.get("WINEDLLOVERRIDES", ""))
+    env_mode = _winedlloverrides_get_mode(env_overrides, "d3dcompiler_43")
+    if env_mode is not None:
+        has_override = env_mode in ("n", "native", "n,b", "native,builtin")
+    else:
+        has_override = _has_dll_override_in_user_reg(prefix_dir, "d3dcompiler_43", runner_kind)
+    missing_verbs: List[str] = []
+    if not has_d3dcompiler:
+        missing_verbs.append("d3dcompiler_43")
+    if not has_d3dx9:
+        missing_verbs.append("d3dx9")
+    return {
+        "system_dir": sys_dir,
+        "has_d3dcompiler_43": has_d3dcompiler,
+        "has_d3dx9_43": has_d3dx9,
+        "has_d3dcompiler_43_override": has_override,
+        "missing_verbs": missing_verbs,
+        "needs_override_env": has_d3dcompiler and not has_override,
+    }
+
+
+def _ensure_prefix_winetricks_verbs(
+    prefix_dir: pathlib.Path,
+    runner_path: pathlib.Path,
+    env: Dict[str, str],
+    verbs: List[str],
+    *,
+    auto_install_protontricks: bool = True,
+) -> bool:
+    """
+    DE: Installiert fehlende winetricks-Verbs (über natives winetricks oder Protontricks-Flatpak)
+        und aktualisiert die Marker-Datei .ares35-winetricks-done ohne bestehende Einträge zu verlieren.
+    EN: Install missing winetricks verbs (via native winetricks or Protontricks Flatpak)
+        and update .ares35-winetricks-done without losing previously recorded entries.
+    """
+    unique_verbs = [v for i, v in enumerate(verbs) if v and v not in verbs[:i]]
+    if not unique_verbs:
+        return True
+    wt_cmd, wt_label = _resolve_winetricks_command(
+        prefix_dir,
+        runner_path,
+        auto_install_protontricks=auto_install_protontricks,
+    )
+    if not wt_cmd:
+        print(
+            "Note: Neither 'winetricks' (+ cabextract) nor Protontricks Flatpak was found.\n"
+            "  • Steam Deck / SteamOS: Install 'Protontricks' from Discover (or run:\n"
+            "    flatpak install --user flathub com.github.Matoking.protontricks)\n"
+            "  • Desktop Linux: Install 'winetricks' and 'cabextract', then run:\n"
+            f"    WINE=\"{runner_path}\" WINEARCH=win32 WINEPREFIX=\"{prefix_dir}\" winetricks -q {' '.join(unique_verbs)}"
+        )
+        return False
+
+    print(f"Installing {' '.join(unique_verbs)} via {wt_label} (fixes DX9 shader & culling issues)...")
+    wt_env = env.copy()
+    wt_env["WINE"] = str(runner_path)
+    wt_res = subprocess.run([*wt_cmd, "-q", *unique_verbs], env=wt_env)
+    if wt_res.returncode == 0:
+        wt_marker = prefix_dir / ".ares35-winetricks-done"
+        existing: List[str] = []
+        if wt_marker.is_file():
+            try:
+                existing = wt_marker.read_text(encoding="utf-8", errors="replace").split()
+            except OSError:
+                existing = []
+        merged = existing + [v for v in unique_verbs if v not in existing]
+        try:
+            wt_marker.write_text(" ".join(merged) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        print(f"{wt_label} completed successfully.")
+        return True
+    print(
+        f"Note: {wt_label} exited with code {wt_res.returncode}. "
+        f"If graphics/shader issues occur, run manually: winetricks -q {' '.join(unique_verbs)}"
+    )
+    return False
+
+
 def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_path: pathlib.Path, runner_kind: str) -> None:
     print(f"Setting up prefix at: {prefix_dir}")
     print(f"Using runner: {runner_path} ({runner_kind})")
@@ -2777,7 +3033,7 @@ def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_pat
         print("Note: server.cer not present yet – please run 'install' first.")
 
     # Install d3dcompiler_43, d3dx9 & vcrun2008 via winetricks for 32-bit Wine
-    # - d3dcompiler_43 & d3dx9 fix the DX9 tex2Dlod shader compilation crash
+    # - d3dcompiler_43 & d3dx9 fix the DX9 tex2Dlod / vkd3d-shader compilation crash
     # - vcrun2008 (native msvcr90/msvcp90/vcomp90 OpenMP) fixes angle-dependent disappearing entities
     wt_marker = prefix_dir / ".ares35-winetricks-done"
     wt_done_text = ""
@@ -2787,32 +3043,15 @@ def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_pat
         except OSError:
             wt_done_text = ""
     needed_verbs = [v for v in ("d3dcompiler_43", "d3dx9", "vcrun2008") if v not in wt_done_text]
+    if runner_kind == "wine":
+        # DE: Auch echte DLL-Präsenz prüfen, falls der Marker veraltet ist oder winetricks fehlgeschlagen war.
+        # EN: Also verify actual DLL presence in case the marker is stale or a previous winetricks run failed.
+        dx9_check = check_prefix_native_dx9_dlls(prefix_dir, runner_kind, env=env)
+        for verb in dx9_check["missing_verbs"]:  # type: ignore[union-attr]
+            if verb not in needed_verbs:
+                needed_verbs.append(verb)
     if runner_kind == "wine" and needed_verbs:
-        wt_cmd, wt_label = _resolve_winetricks_command(prefix_dir, runner_path, auto_install_protontricks=True)
-        if wt_cmd:
-            print(f"Installing {' '.join(needed_verbs)} via {wt_label} (fixes DX9 shader & culling issues)...")
-            wt_env = env.copy()
-            wt_env["WINE"] = str(runner_path)
-            wt_res = subprocess.run([*wt_cmd, "-q", *needed_verbs], env=wt_env)
-            if wt_res.returncode == 0:
-                try:
-                    wt_marker.write_text("d3dcompiler_43 d3dx9 vcrun2008\n", encoding="utf-8")
-                except OSError:
-                    pass
-                print(f"{wt_label} completed successfully.")
-            else:
-                print(
-                    f"Note: {wt_label} exited with code {wt_res.returncode}. "
-                    f"If graphics/shader issues occur, run manually: winetricks -q {' '.join(needed_verbs)}"
-                )
-        else:
-            print(
-                "Note: Neither 'winetricks' (+ cabextract) nor Protontricks Flatpak was found.\n"
-                "  • Steam Deck / SteamOS: Install 'Protontricks' from Discover (or run:\n"
-                "    flatpak install --user flathub com.github.Matoking.protontricks)\n"
-                "  • Desktop Linux: Install 'winetricks' and 'cabextract', then run:\n"
-                f"    WINE=\"{runner_path}\" WINEARCH=win32 WINEPREFIX=\"{prefix_dir}\" winetricks -q {' '.join(needed_verbs)}"
-            )
+        _ensure_prefix_winetricks_verbs(prefix_dir, runner_path, env, needed_verbs, auto_install_protontricks=True)
 
     # DE: Optionale Steam-Deck-Fixes (nur aktiv, wenn ein Steam Deck erkannt wird).
     # EN: Optional Steam Deck fixes (only active when a Steam Deck is detected).
@@ -2987,6 +3226,46 @@ def play_game(
     _disable_d3d9_shim_if_dxvk(install_dir, prefix_dir)
     env = build_runner_env(install_dir, prefix_dir, runner_kind, for_game=True, debug=debug)
     env["SteamAppId"] = "227700"
+
+    # DE: Vor dem Start prüfen, ob native DX9-Shader-DLLs (d3dcompiler_43, d3dx9) im Wine-Prefix
+    #     vorhanden sind. Ohne natives d3dcompiler_43 nutzt Wine vkd3d-shader (D3DCompile2VKD3D),
+    #     was zu 'd3dbc_operand_from_vsir' / OOM-Crash (+ ggf. pdh.dll.PdhExpandWildCardPathHA) führt.
+    # EN: Pre-launch check for native DX9 shader DLLs (d3dcompiler_43, d3dx9) in the Wine prefix.
+    #     Without native d3dcompiler_43, Wine uses vkd3d-shader (D3DCompile2VKD3D), causing
+    #     'd3dbc_operand_from_vsir' / OOM crashes (often followed by pdh.dll.PdhExpandWildCardPathHA).
+    if runner_kind == "wine":
+        dx9_check = check_prefix_native_dx9_dlls(prefix_dir, runner_kind, env=env)
+        missing_dx9: List[str] = list(dx9_check["missing_verbs"])  # type: ignore[arg-type]
+        skip_autofix = str(env.get("ARES35_SKIP_DX9_AUTOFIX", "0")).strip().lower() in ("1", "true", "yes", "on")
+        if missing_dx9:
+            print(
+                f"[DX9 Shader Check] WARNING: Native DLL(s) missing in prefix: {', '.join(missing_dx9)}. "
+                "Wine's builtin d3dcompiler_43 uses vkd3d-shader and can crash with "
+                "'d3dbc_operand_from_vsir' / OOM (often followed by pdh.dll.PdhExpandWildCardPathHA)."
+            )
+            if not skip_autofix:
+                _status(f"INSTALLING {', '.join(missing_dx9).upper()}...", "info")
+                _ensure_prefix_winetricks_verbs(
+                    prefix_dir,
+                    runner_path,
+                    env,
+                    missing_dx9,
+                    auto_install_protontricks=True,
+                )
+                dx9_check = check_prefix_native_dx9_dlls(prefix_dir, runner_kind, env=env)
+                missing_dx9 = list(dx9_check["missing_verbs"])  # type: ignore[arg-type]
+                if missing_dx9:
+                    print(
+                        f"[DX9 Shader Check] WARNING: Still missing {', '.join(missing_dx9)} after auto-repair attempt. "
+                        "Run 'python3 ares35-linux.py setup-prefix' or install them via winetricks/Protontricks."
+                    )
+        if dx9_check["needs_override_env"]:
+            before_ovr = env.get("WINEDLLOVERRIDES", "")
+            after_ovr = _merge_winedlloverride(before_ovr, "d3dcompiler_43", "n,b")
+            if after_ovr != before_ovr:
+                env["WINEDLLOVERRIDES"] = after_ovr
+                action = "Updated" if _winedlloverrides_get_mode(before_ovr, "d3dcompiler_43") is not None else "Added"
+                print(f"[DX9 Shader Check] {action} WINEDLLOVERRIDES entry: d3dcompiler_43=n,b")
 
     # Ensure server.cer is imported into this prefix's Windows Root certificate store
     cer_path = install_dir / "server.cer"
@@ -3511,7 +3790,70 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
             os_release_path=fake_os_desktop,
         )
         assert mode_st == "steamdeck-desktop-explorer" and cmd_st[:2] == ["explorer", "/desktop=ARES35,1280x800"]
-    print("  [OK] Steam Deck detection & launch-mode gating")
+
+        # DX9 native shader DLL & WINEDLLOVERRIDES checks (offline, synthetic prefixes)
+        assert _winedlloverrides_has_native("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43") is True
+        assert _winedlloverrides_has_native("d3d9,d3dcompiler_43=n,b", "d3dcompiler_43") is True
+        assert _winedlloverrides_has_native("d3dcompiler_43=b", "d3dcompiler_43") is False
+        assert _winedlloverrides_has_native("d3d9=n", "d3dcompiler_43") is False
+        assert _merge_winedlloverride("", "d3dcompiler_43", "n,b") == "d3dcompiler_43=n,b"
+        assert _merge_winedlloverride("d3d9=n", "d3dcompiler_43", "n,b") == "d3d9=n;d3dcompiler_43=n,b"
+        assert _merge_winedlloverride("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43", "n,b") == "d3d9=n;d3dcompiler_43=n"
+        assert _merge_winedlloverride("d3d9=n;d3dcompiler_43=b", "d3dcompiler_43", "n,b") == "d3d9=n;d3dcompiler_43=n,b"
+        assert _merge_winedlloverride("d3d9,d3dcompiler_43=b", "d3dcompiler_43", "n,b") == "d3d9=b;d3dcompiler_43=n,b"
+
+        fake_prefix = td_path / "wine_prefix"
+        fake_sys32 = fake_prefix / "drive_c" / "windows" / "system32"
+        fake_sys32.mkdir(parents=True)
+        chk_empty = check_prefix_native_dx9_dlls(fake_prefix, "wine", env={})
+        assert chk_empty["missing_verbs"] == ["d3dcompiler_43", "d3dx9"]
+        assert chk_empty["needs_override_env"] is False
+
+        # Wine builtin placeholder DLL or non-PE garbage (even if large) must NOT pass as native
+        (fake_sys32 / "d3dcompiler_43.dll").write_bytes(b"Wine builtin DLL" + b"\x00" * 250_000)
+        (fake_sys32 / "d3dx9_43.dll").write_bytes(b"MZ" + b"\x00" * 250_000)
+        chk_builtin = check_prefix_native_dx9_dlls(fake_prefix, "wine", env={})
+        assert chk_builtin["missing_verbs"] == ["d3dcompiler_43"]
+        assert chk_builtin["needs_override_env"] is False
+
+        (fake_sys32 / "d3dcompiler_43.dll").write_bytes(b"NOT_A_PE_FILE" + b"\x00" * 250_000)
+        assert _is_native_windows_dll(fake_sys32 / "d3dcompiler_43.dll") is False
+
+        # Native DLLs without override -> needs_override_env=True
+        (fake_sys32 / "d3dcompiler_43.dll").write_bytes(b"MZ" + b"\x00" * 250_000)
+        chk_no_ovr = check_prefix_native_dx9_dlls(fake_prefix, "wine", env={"WINEDLLOVERRIDES": "d3d9=n"})
+        assert chk_no_ovr["missing_verbs"] == []
+        assert chk_no_ovr["needs_override_env"] is True
+
+        # Native override via user.reg clears needs_override_env, unless WINEDLLOVERRIDES overrides it to builtin
+        (fake_prefix / "user.reg").write_text(
+            '[Software\\\\Wine\\\\DllOverrides] 1700000000\n"d3dcompiler_43"="native"\n',
+            encoding="utf-8",
+        )
+        chk_ok = check_prefix_native_dx9_dlls(fake_prefix, "wine", env={})
+        assert chk_ok["missing_verbs"] == []
+        assert chk_ok["needs_override_env"] is False
+
+        chk_env_builtin = check_prefix_native_dx9_dlls(
+            fake_prefix, "wine", env={"WINEDLLOVERRIDES": "d3d9=n;d3dcompiler_43=b"}
+        )
+        assert chk_env_builtin["has_d3dcompiler_43_override"] is False
+        assert chk_env_builtin["needs_override_env"] is True
+
+        # user.reg last-wins semantics inside [Software\\Wine\\DllOverrides]
+        (fake_prefix / "user.reg").write_text(
+            '[Software\\\\Wine\\\\DllOverrides] 1700000000\n'
+            '"d3dcompiler_43"="native"\n'
+            '"d3dcompiler_43"="builtin"\n',
+            encoding="utf-8",
+        )
+        assert _has_dll_override_in_user_reg(fake_prefix, "d3dcompiler_43", "wine") is False
+
+        # 64-bit WoW64 prefix prefers syswow64 over system32
+        fake_syswow64 = fake_prefix / "drive_c" / "windows" / "syswow64"
+        fake_syswow64.mkdir()
+        assert _prefix_windows_32_dir(fake_prefix, "wine") == fake_syswow64
+    print("  [OK] Steam Deck detection, launch-mode gating & DX9 native DLL check")
 
     # 5. Detect runners
     runners = detect_runners()
