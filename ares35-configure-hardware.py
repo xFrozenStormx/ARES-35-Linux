@@ -43,6 +43,7 @@ MANAGED_ENV_KEYS = {
     "LC_ALL",
     "DXVK_FILTER_DEVICE_NAME",
     "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES",
     "__NV_PRIME_RENDER_OFFLOAD",
     "__GLX_VENDOR_LIBRARY_NAME",
     "DRI_PRIME",
@@ -179,7 +180,9 @@ def _classify_is_igpu(vendor: str, name: str) -> bool:
         return False
     if vendor == "amd":
         # Discrete AMD indicators (e.g. Navi, Radeon RX, Polaris, Vega 56/64)
-        if re.search(r"\b(navi|radeon\s+rx|rx\s+\d{3,4}|polaris|ellesmere|baffin|vega\s+(56|64)|radeon\s+vii|radeon\s+pro)\b", low):
+        # DE: Auch Laptop-Suffixe wie RX 6600M / RX 6700S / RX 7600XT erkennen.
+        # EN: Also recognize laptop suffixes like RX 6600M / RX 6700S / RX 7600XT.
+        if re.search(r"\b(navi|radeon\s+rx|rx\s+\d{3,4}[a-z]{0,3}|polaris|ellesmere|baffin|vega\s+(56|64)|radeon\s+vii|radeon\s+pro)\b", low):
             return False
         # Integrated AMD APU/Ryzen iGPU indicators
         if re.search(r"\b(raphael|phoenix|rembrandt|cezanne|renoir|picasso|raven|van\s+gogh|hawk\s+point|strix|granite\s+ridge|mendocino|610m|660m|680m|740m|760m|780m|880m|890m|vega\s+[3678]|vega\s+1[01]|radeon\s+graphics)\b", low):
@@ -205,9 +208,11 @@ def _extract_dxvk_filter_name(target_gpu: GPUInfo, all_gpus: List[GPUInfo]) -> O
         return "NVIDIA"
     if target_gpu.vendor == "amd":
         if len(same_vendor) >= 2:
-            m = re.search(r"\bRX\s+(\d{3,4})\b", target_gpu.name, re.IGNORECASE)
+            # DE: Auch Laptop-Modelle mit M/S-Suffix (z. B. RX 6600M, RX 6700S) und XT-Varianten ohne Leerzeichen (RX 7600XT) matchen.
+            # EN: Also match laptop models with M/S suffix (e.g. RX 6600M, RX 6700S) and spaceless XT variants (RX 7600XT).
+            m = re.search(r"\bRX\s+(\d{3,4}[MS]?)(?![0-9])", target_gpu.name, re.IGNORECASE)
             if m:
-                return f"RX {m.group(1)}"
+                return f"RX {m.group(1).upper()}"
             m2 = re.search(r"\b(Navi\s+\d+)\b", target_gpu.name, re.IGNORECASE)
             if m2:
                 return m2.group(1)
@@ -452,6 +457,9 @@ def build_hardware_env(
         env["DXVK_CONFIG_FILE"] = str(install_dir / "dxvk.conf")
 
         if icd is not None:
+            # DE: Sowohl das moderne VK_DRIVER_FILES als auch das ältere VK_ICD_FILENAMES setzen.
+            # EN: Set both the modern VK_DRIVER_FILES and the legacy VK_ICD_FILENAMES alias.
+            env["VK_DRIVER_FILES"] = str(icd.path)
             env["VK_ICD_FILENAMES"] = str(icd.path)
             api_tuple = _parse_api_version(icd.api_version)
             if api_tuple != (0, 0) and api_tuple < (1, 3):

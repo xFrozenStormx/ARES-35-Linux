@@ -108,7 +108,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.3"
+SCRIPT_VERSION = "1.5.4"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1531,16 +1531,166 @@ def default_steamdeck_runner_dir() -> pathlib.Path:
     return pathlib.Path.home() / ".local/share/ares35-linux/runners" / KRON4EK_STEAMDECK_RUNNER_DIR_NAME
 
 
+def _get_wine_runner_version(wine_bin: pathlib.Path) -> str:
+    """
+    DE: Liest die tatsächliche Wine-Version über `wine --version` aus.
+        Gibt bei Fehlern oder fehlendem Binary einen leeren String zurück.
+    EN: Reads the actual Wine version via `wine --version`.
+        Returns an empty string on errors or when the binary is missing.
+    """
+    if not wine_bin.is_file():
+        return ""
+    try:
+        proc = subprocess.run(
+            [str(wine_bin), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return (proc.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+def _version_token_matches(text: str, expected_version: str) -> bool:
+    """
+    DE: Prüft per Wort-/Versionsgrenze, ob `expected_version` exakt als Token in `text`
+        vorkommt (verhindert Fehlmatches wie `11.23` in `11.230` oder `11.23.1`).
+    EN: Checks using version boundaries whether `expected_version` appears as an exact
+        token in `text` (avoids false matches like `11.23` inside `11.230` or `11.23.1`).
+    """
+    if not text or not expected_version:
+        return False
+    return re.search(rf"(?<![0-9.]){re.escape(expected_version)}(?![0-9.])", text, re.IGNORECASE) is not None
+
+
+def _steamdeck_runner_mismatch_reason(runner_dir: pathlib.Path) -> Optional[str]:
+    """
+    DE: Prüft, ob ein als Steam-Deck-Empfehlung (z. B. wine-11.23-staging) installierter
+        Runner-Ordner eine falsche oder experimentelle Wine-Version enthält (z. B. das in
+        v1.5.2 versehentlich geladene wine-12.0-rc2-staging).
+        Gibt einen lesbaren Grund zurück oder None, wenn die Version passt.
+    EN: Checks whether a runner directory installed as the recommended Steam Deck runner
+        (e.g. wine-11.23-staging) contains a wrong or experimental Wine version (such as
+        wine-12.0-rc2-staging mistakenly downloaded by v1.5.2).
+        Returns a human-readable reason string, or None if the version matches.
+    """
+    expected_tag = KRON4EK_STEAMDECK_PREFERRED_TAG.lower()
+    meta_path = runner_dir / ".ares35-runner.json"
+    meta_ok = False
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(meta, dict):
+                meta_ok = True
+                inst_tag = str(meta.get("tag") or "").strip()
+                inst_asset = str(meta.get("asset") or "").strip()
+                inst_tag_low = inst_tag.lower()
+                inst_asset_low = inst_asset.lower()
+                label = inst_asset or inst_tag or "unknown"
+                if "-rc" in inst_tag_low or "-rc" in inst_asset_low:
+                    return f"experimental build '{label}' in metadata"
+                if expected_tag and (inst_tag_low or inst_asset_low):
+                    tag_ok = inst_tag_low == expected_tag
+                    asset_ok = _version_token_matches(inst_asset_low, expected_tag)
+                    if not tag_ok and not asset_ok:
+                        return f"version mismatch in metadata ('{label}', expected {KRON4EK_STEAMDECK_RUNNER_DIR_NAME})"
+                inst_ver = str(meta.get("wine_version") or "").strip()
+                inst_ver_low = inst_ver.lower()
+                if inst_ver:
+                    if "-rc" in inst_ver_low:
+                        return f"experimental Wine version '{inst_ver}' in metadata"
+                    if expected_tag and not _version_token_matches(inst_ver_low, expected_tag):
+                        return f"unexpected Wine version '{inst_ver}' in metadata (expected {expected_tag})"
+        except Exception:
+            meta_ok = False
+
+    # DE: Tatsächliche Binary-Version prüfen (fängt fehlende/defekte Metadaten sowie falsch verpackte Archive ab).
+    # EN: Verify the actual binary version (catches missing/corrupt metadata and mispackaged archives).
+    wine_ver = _get_wine_runner_version(runner_dir / "bin" / "wine")
+    if wine_ver:
+        ver_low = wine_ver.lower()
+        if "-rc" in ver_low:
+            return f"experimental Wine binary '{wine_ver}'"
+        if expected_tag and not _version_token_matches(ver_low, expected_tag):
+            return f"unexpected Wine binary '{wine_ver}' (expected {expected_tag})"
+    elif not meta_ok:
+        return None
+    return None
+
+
+def _maybe_repair_steamdeck_runner(
+    runner_path: pathlib.Path,
+    auto_install: bool = True,
+) -> pathlib.Path:
+    """
+    DE: Erkennt einen falsch bestückten Steam-Deck-Runner-Ordner (z. B. wine-12.0-rc2 in
+        wine-11.23-staging) auch dann, wenn er über ares35-local.json direkt ausgewählt wurde,
+        und ersetzt ihn bei `auto_install=True` automatisch.
+    EN: Detects a mismatched Steam Deck runner directory (e.g. wine-12.0-rc2 inside
+        wine-11.23-staging) even when selected directly via ares35-local.json, and
+        automatically replaces it when `auto_install=True`.
+    """
+    if not _is_steamdeck_recommended_runner_path(runner_path):
+        return runner_path
+    bad_dir = runner_path.parent.parent
+    mismatch = _steamdeck_runner_mismatch_reason(bad_dir)
+    if not mismatch:
+        return runner_path
+    if auto_install:
+        print(
+            f"[Steam Deck] Detected mismatched runner in {bad_dir} ({mismatch}) – "
+            f"automatically replacing with {KRON4EK_STEAMDECK_ASSET_NAME}..."
+        )
+        try:
+            return install_kron4ek_wine_staging(target_dir=bad_dir, force=True)
+        except Exception as exc:
+            print(
+                f"Warning: Automatic Steam Deck runner repair failed ({exc}). "
+                "Continuing with existing runner...",
+                file=sys.stderr,
+            )
+            return runner_path
+    print(
+        f"[Steam Deck] WARNING: Runner in {bad_dir} has a version mismatch ({mismatch}). "
+        "Repair with: python3 ares35-linux.py install-runner",
+        file=sys.stderr,
+    )
+    return runner_path
+
+
+def _is_steamdeck_recommended_runner_path(runner_path: pathlib.Path) -> bool:
+    """
+    DE: Prüft, ob ein Wine-Binary-Pfad auf den empfohlenen Steam-Deck-Runner-Ordner
+        (`wine-11.23-staging`) zeigt.
+    EN: Checks whether a Wine binary path points inside the recommended Steam Deck
+        runner directory (`wine-11.23-staging`).
+    """
+    if runner_path.parent.name != "bin":
+        return False
+    runner_dir = runner_path.parent.parent
+    try:
+        if runner_dir.resolve() == default_steamdeck_runner_dir().resolve():
+            return True
+    except Exception:
+        pass
+    return KRON4EK_STEAMDECK_RUNNER_DIR_NAME.lower() in runner_dir.name.lower()
+
+
 def _install_kron4ek_archive(
     target_dir: pathlib.Path,
     tag: str,
     asset_name: str,
     download_url: str,
     sha256_hex: Optional[str],
+    reject_rc: bool = False,
 ) -> pathlib.Path:
     """
-    DE: Lädt ein Kron4ek-Wine-Archiv herunter, prüft optional SHA-256 und installiert es atomar.
-    EN: Downloads a Kron4ek Wine archive, optionally verifies SHA-256, and installs it atomically.
+    DE: Lädt ein Kron4ek-Wine-Archiv herunter, prüft optional SHA-256 sowie die
+        tatsächliche Wine-Version und installiert es atomar.
+    EN: Downloads a Kron4ek Wine archive, optionally verifies SHA-256 and the
+        actual Wine version, and installs it atomically.
     """
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     staging_dir = target_dir.parent / f".tmp-ares35-runner-{os.getpid()}"
@@ -1563,12 +1713,23 @@ def _install_kron4ek_archive(
         staged_wine = staging_dir / "bin" / "wine"
         if not staged_wine.is_file():
             raise RuntimeError("Extracted runner archive does not contain bin/wine.")
+        os.chmod(staged_wine, staged_wine.stat().st_mode | 0o111)
+
+        # DE: Vor dem Austausch prüfen, ob das entpackte Binary wirklich kein -rc-Build ist.
+        # EN: Verify before swapping that the extracted binary is not an -rc build when forbidden.
+        wine_version = _get_wine_runner_version(staged_wine)
+        if reject_rc and wine_version and "-rc" in wine_version.lower():
+            raise RuntimeError(
+                f"Refusing to install experimental Wine build '{wine_version}' "
+                f"from {asset_name} into {target_dir}."
+            )
 
         meta = {
             "source": "Kron4ek/Wine-Builds",
             "tag": tag,
             "asset": asset_name,
             "url": download_url,
+            "wine_version": wine_version,
             "installed_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
         (staging_dir / ".ares35-runner.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -1607,33 +1768,35 @@ def install_kron4ek_wine_staging(
     wine_bin = target_dir / "bin" / "wine"
 
     if wine_bin.is_file() and not force:
-        # DE: Falls v1.5.2 versehentlich ein -rc-Build (z. B. 12.0-rc2) in diesen Ordner gelegt hat,
-        #     automatisch durch das echte wine-11.23-staging ersetzen.
-        # EN: If v1.5.2 mistakenly installed an -rc build (e.g. 12.0-rc2) into this folder,
-        #     automatically replace it with the real wine-11.23-staging release.
-        meta_path = target_dir / ".ares35-runner.json"
-        needs_repair = False
-        if meta_path.is_file():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                inst_tag = str(meta.get("tag") or "").lower()
-                inst_asset = str(meta.get("asset") or "").lower()
-                if "-rc" in inst_tag or "-rc" in inst_asset:
-                    print(
-                        f"Detected experimental Wine build ({meta.get('asset') or meta.get('tag')}) "
-                        f"in {target_dir} – replacing with {KRON4EK_STEAMDECK_ASSET_NAME}..."
-                    )
-                    needs_repair = True
-            except Exception:
-                pass
-        if not needs_repair:
+        # DE: Falls v1.5.2 versehentlich ein falsches/experimentelles Build (z. B. 12.0-rc2)
+        #     in diesen Ordner gelegt hat, automatisch durch wine-11.23-staging ersetzen.
+        # EN: If v1.5.2 mistakenly installed a wrong/experimental build (e.g. 12.0-rc2)
+        #     into this folder, automatically replace it with wine-11.23-staging.
+        mismatch = _steamdeck_runner_mismatch_reason(target_dir)
+        if mismatch:
+            print(
+                f"Detected mismatched Steam Deck runner ({mismatch}) "
+                f"in {target_dir} – replacing with {KRON4EK_STEAMDECK_ASSET_NAME}..."
+            )
+        else:
             print(f"Recommended Steam Deck runner already installed: {wine_bin}")
             return wine_bin
 
     print(f"Checking GitHub for Steam Deck recommended runner ({KRON4EK_STEAMDECK_RUNNER_DIR_NAME})...")
     tag, asset_name, download_url, sha256_hex = _fetch_kron4ek_staging_asset()
+    if "-rc" in tag.lower() or "-rc" in asset_name.lower():
+        raise RuntimeError(
+            f"Refusing to install experimental Wine release {tag} ({asset_name}) for Steam Deck."
+        )
     print(f"Found: {tag} ({asset_name})")
-    return _install_kron4ek_archive(target_dir, tag, asset_name, download_url, sha256_hex)
+    return _install_kron4ek_archive(
+        target_dir,
+        tag,
+        asset_name,
+        download_url,
+        sha256_hex,
+        reject_rc=True,
+    )
 
 
 def install_recommended_runner(
@@ -2356,10 +2519,33 @@ def build_runner_env(
     #     never polluting the 64-bit GTK4/WebKitGTK launcher UI process.
     local_cfg = load_local_settings(install_dir)
     saved_env = local_cfg.get("env")
+    # DE: Gespeicherte GPU-/Vulkan-Auswahl soll veraltete Shell-Umgebungsvariablen überschreiben.
+    # EN: Saved GPU/Vulkan selection must override stale inherited shell environment variables.
+    gpu_override_keys = {
+        "VK_ICD_FILENAMES",
+        "VK_DRIVER_FILES",
+        "DXVK_FILTER_DEVICE_NAME",
+        "DRI_PRIME",
+        "__NV_PRIME_RENDER_OFFLOAD",
+        "__GLX_VENDOR_LIBRARY_NAME",
+    }
     if isinstance(saved_env, dict):
         for k, v in saved_env.items():
             if isinstance(k, str) and isinstance(v, str):
-                env.setdefault(k, v)
+                if k in gpu_override_keys:
+                    env[k] = v
+                else:
+                    env.setdefault(k, v)
+        # DE: Ältere ares35-local.json-Dateien setzen nur VK_ICD_FILENAMES.
+        #     Spiegeln, damit eine veraltete Shell-VK_DRIVER_FILES die Auswahl nicht überstimmt.
+        # EN: Older ares35-local.json files only save VK_ICD_FILENAMES.
+        #     Mirror it so a stale inherited VK_DRIVER_FILES cannot override the saved choice.
+        saved_icd = saved_env.get("VK_ICD_FILENAMES")
+        saved_drv = saved_env.get("VK_DRIVER_FILES")
+        if isinstance(saved_icd, str) and saved_icd and not (isinstance(saved_drv, str) and saved_drv):
+            env["VK_DRIVER_FILES"] = saved_icd
+        elif isinstance(saved_drv, str) and saved_drv and not (isinstance(saved_icd, str) and saved_icd):
+            env["VK_ICD_FILENAMES"] = saved_drv
     prefix_dir.mkdir(parents=True, exist_ok=True)
     if runner_kind == "proton":
         env["STEAM_COMPAT_DATA_PATH"] = str(prefix_dir)
@@ -2829,6 +3015,14 @@ def play_game(
     is_deck, deck_reason = detect_steam_deck(env=env)
     if is_deck:
         print(f"[Steam Deck] Detected ({deck_reason}).")
+        if _is_steamdeck_recommended_runner_path(runner_path):
+            deck_mismatch = _steamdeck_runner_mismatch_reason(runner_path.parent.parent)
+            if deck_mismatch:
+                print(
+                    f"[Steam Deck] WARNING: Runner '{runner_path}' has a version mismatch ({deck_mismatch}). "
+                    "This can cause X11 BadWindow crashes! "
+                    "Repair with: python3 ares35-linux.py install-runner"
+                )
         ensure_steamdeck_x11_driver_reg(install_dir, prefix_dir, runner_path, runner_kind, env)
         ensure_steamdeck_game_configs(prefix_dir, runner_kind, env=env)
         for hint in check_steamdeck_kwin_hints(env=env):
@@ -3491,12 +3685,25 @@ def select_runner(explicit: Optional[str]) -> Tuple[pathlib.Path, str]:
     # EN: On Steam Deck, prefer non-Proton Wine Staging (preferring wine-11.23-staging) first
     #     to avoid Proton input/ntsync quirks. On Desktop Linux the order stays unchanged.
     if detect_steam_deck()[0]:
+        mismatched_deck_runner: Optional[Tuple[pathlib.Path, str, str]] = None
         for name, path, kind in runners:
             if kind == "wine" and KRON4EK_STEAMDECK_RUNNER_DIR_NAME.lower() in name.lower() and "wow64" not in name.lower():
-                return path, kind
+                mismatch = _steamdeck_runner_mismatch_reason(path.parent.parent) if path.parent.name == "bin" else None
+                if not mismatch:
+                    return path, kind
+                mismatched_deck_runner = (path, kind, mismatch)
         for name, path, kind in runners:
             if kind == "wine" and is_steamdeck_staging_runner_name(name):
+                if path.parent.name == "bin" and _is_steamdeck_recommended_runner_path(path):
+                    if _steamdeck_runner_mismatch_reason(path.parent.parent):
+                        continue
                 return path, kind
+        if mismatched_deck_runner is not None:
+            print(
+                f"[Steam Deck] WARNING: Runner '{mismatched_deck_runner[0]}' has a version mismatch "
+                f"({mismatched_deck_runner[2]}). Repair with: python3 ares35-linux.py install-runner",
+                file=sys.stderr,
+            )
     # DE: Bevorzuge 32-Bit-fähige Wine-Runner (zuerst Wine-Proton Kron4ek, dann Staging Kron4ek, dann wine-ge),
     #     da Firefalls RedHanded ein 32-Bit-Wine-Prefix (ohne wow64) benötigt.
     # EN: Prefer 32-bit-capable Wine runners (Wine-Proton Kron4ek first, then Staging Kron4ek, then wine-ge)
@@ -3535,16 +3742,50 @@ def ensure_recommended_runner(
         it automatically.
     """
     if explicit:
-        return select_runner(explicit)
+        path, kind = select_runner(explicit)
+        if kind == "wine" and detect_steam_deck()[0]:
+            path = _maybe_repair_steamdeck_runner(path, auto_install=auto_install)
+        return path, kind
 
     runners = detect_runners()
     on_deck = detect_steam_deck()[0]
     if on_deck:
+        mismatched_target: Optional[Tuple[pathlib.Path, str]] = None
         for name, path, kind in runners:
             if kind == "wine" and KRON4EK_STEAMDECK_RUNNER_DIR_NAME.lower() in name.lower() and "wow64" not in name.lower():
+                if path.parent.name == "bin":
+                    mismatch = _steamdeck_runner_mismatch_reason(path.parent.parent)
+                    if mismatch:
+                        mismatched_target = (path.parent.parent, mismatch)
+                        continue
                 return path, kind
+        if mismatched_target is not None:
+            bad_dir, bad_reason = mismatched_target
+            if auto_install:
+                print(
+                    f"[Steam Deck] Detected mismatched runner in {bad_dir} ({bad_reason}) – "
+                    f"automatically replacing with {KRON4EK_STEAMDECK_ASSET_NAME}..."
+                )
+                try:
+                    wine_bin = install_kron4ek_wine_staging(target_dir=bad_dir, force=True)
+                    return wine_bin, "wine"
+                except Exception as exc:
+                    print(
+                        f"Warning: Automatic Steam Deck runner repair failed ({exc}). "
+                        "Falling back to another existing runner...",
+                        file=sys.stderr,
+                    )
+            else:
+                print(
+                    f"[Steam Deck] WARNING: Runner in {bad_dir} has a version mismatch ({bad_reason}). "
+                    "Repair with: python3 ares35-linux.py install-runner",
+                    file=sys.stderr,
+                )
         for name, path, kind in runners:
             if kind == "wine" and is_steamdeck_staging_runner_name(name):
+                if path.parent.name == "bin" and _is_steamdeck_recommended_runner_path(path):
+                    if _steamdeck_runner_mismatch_reason(path.parent.parent):
+                        continue
                 return path, kind
         if auto_install:
             print(
@@ -5393,6 +5634,8 @@ def main() -> int:
             r_path, r_kind = ensure_recommended_runner(runner_arg, auto_install=not args.no_auto_runner)
         else:
             r_path, r_kind = select_runner(runner_arg)
+            if r_kind == "wine" and detect_steam_deck()[0]:
+                r_path = _maybe_repair_steamdeck_runner(r_path, auto_install=not args.no_auto_runner)
         if prefix_arg:
             p_dir = pathlib.Path(prefix_arg).expanduser().resolve()
         else:
