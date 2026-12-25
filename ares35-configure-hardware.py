@@ -242,6 +242,26 @@ def _ldconfig_has_32bit(lib_name: str) -> bool:
     return False
 
 
+def _has_32bit_bare_library(lib_name: str) -> bool:
+    """
+    DE: Prüft für einen reinen Dateinamen (ohne Pfad), ob eine 32-Bit-Version per
+        ldconfig -p oder in üblichen Multiarch-Ordnern (Debian/Ubuntu/Arch) existiert.
+    EN: Check whether a bare library filename has a 32-bit version available via
+        ldconfig -p or standard multiarch directories (Debian/Ubuntu/Arch).
+    """
+    if _ldconfig_has_32bit(lib_name):
+        return True
+    for lib_dir in (
+        pathlib.Path("/usr/lib/i386-linux-gnu"),
+        pathlib.Path("/lib/i386-linux-gnu"),
+        pathlib.Path("/usr/lib32"),
+        pathlib.Path("/lib32"),
+    ):
+        if (lib_dir / lib_name).is_file():
+            return True
+    return False
+
+
 def _classify_icd_vendor(filename: str, lib_path: str) -> str:
     low = (filename + " " + lib_path).lower()
     if "nvidia" in low:
@@ -294,10 +314,17 @@ def detect_vulkan_icds() -> List[VulkanICD]:
                 or "i386-linux-gnu" in lib_path
                 or (not is_64 and lib_path.startswith("/usr/lib/"))
             )
-            # Special case: Debian/Ubuntu/Arch often ship a single nvidia_icd.json with bare "libGLX_nvidia.so.0"
+            # DE: Debian/Ubuntu/Arch liefern oft eine einzige ICD-JSON mit reinem Dateinamen
+            #     (z. B. radeon_icd.json -> libvulkan_radeon.so, intel_icd.json, nvidia_icd.json).
+            #     Prüfen, ob eine 32-Bit-Variante vorhanden ist (nicht nur für NVIDIA).
+            # EN: Debian/Ubuntu/Arch often ship a single ICD JSON with a bare library filename
+            #     (e.g. radeon_icd.json -> libvulkan_radeon.so, intel_icd.json, nvidia_icd.json).
+            #     Check whether a 32-bit copy exists (not only for NVIDIA).
             vendor = _classify_icd_vendor(fname, lib_path)
-            if not is_32 and not is_64 and vendor == "nvidia" and lib_path and "/" not in lib_path:
-                if _ldconfig_has_32bit(lib_path):
+            bare_lib_32 = False
+            if not is_32 and not is_64 and vendor in ("nvidia", "amd", "intel") and lib_path and "/" not in lib_path:
+                bare_lib_32 = _has_32bit_bare_library(lib_path)
+                if bare_lib_32:
                     is_32 = True
 
             # Verify library presence on disk
@@ -306,7 +333,7 @@ def detect_vulkan_icds() -> List[VulkanICD]:
             elif "/" in lib_path:
                 lib_exists = pathlib.Path(lib_path).exists()
             else:
-                lib_exists = _ldconfig_has_32bit(lib_path) if is_32 else True
+                lib_exists = bare_lib_32 if bare_lib_32 else (_has_32bit_bare_library(lib_path) if is_32 else True)
 
             icds.append(
                 VulkanICD(
