@@ -22,5 +22,9 @@ server.cer
 # Steam Deck / local system configs & OS metadata
 configset_controller_neptune.vdf
 kwinrc
+lib32/
+*.so
+*.so.*
+*.bak*
 .DS_Store
 Thumbs.db

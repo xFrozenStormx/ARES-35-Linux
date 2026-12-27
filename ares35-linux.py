@@ -97,21 +97,21 @@ SHA256_DIGEST_INFO_PREFIX = bytes.fromhex("3031300d06096086480165030402010500042
 # EN: Default download sources for the recommended runner (Wine-Proton Kron4ek) and DXVK v2.6.2.
 KRON4EK_RELEASES_API = "https://api.github.com/repos/Kron4ek/Wine-Builds/releases?per_page=30"
 KRON4EK_RUNNER_DIR_NAME = "Wine-Proton (Kron4ek) Latest"
-# DE: Empfohlener Non-Proton-Runner für Steam Deck / SteamOS (vor Wine-11.13-RawInput-Umbau,
-#     um totes Mouselook unter XWayland/Gamescope sowie Proton-Eingabe-/ntsync-Probleme zu vermeiden).
-# EN: Recommended non-Proton runner for Steam Deck / SteamOS (pre-Wine-11.13 RawInput refactor,
-#     avoiding broken mouselook under XWayland/Gamescope and Proton input/ntsync quirks).
-KRON4EK_STEAMDECK_RUNNER_DIR_NAME = "wine-11.12-staging"
-KRON4EK_STEAMDECK_PREFERRED_TAG = "11.12"
-KRON4EK_STEAMDECK_ASSET_NAME = "wine-11.12-staging-amd64.tar.xz"
-KRON4EK_STEAMDECK_LEGACY_DIR_NAME = "wine-11.23-staging"
+# DE: Empfohlener Non-Proton-Runner für Steam Deck / SteamOS (verifiziert im Gaming Mode inkl.
+#     libXi.so.6-RawInput, focus-helper & gamescope-explorer @ 60 FPS).
+# EN: Recommended non-Proton runner for Steam Deck / SteamOS (verified in Gaming Mode with
+#     libXi.so.6 Raw Input, focus-helper & gamescope-explorer @ 60 FPS).
+KRON4EK_STEAMDECK_RUNNER_DIR_NAME = "wine-11.23-staging"
+KRON4EK_STEAMDECK_PREFERRED_TAG = "11.23"
+KRON4EK_STEAMDECK_ASSET_NAME = "wine-11.23-staging-amd64.tar.xz"
+KRON4EK_STEAMDECK_LEGACY_DIR_NAME = "wine-11.12-staging"
 KRON4EK_STEAMDECK_TAG_API = f"https://api.github.com/repos/Kron4ek/Wine-Builds/releases/tags/{KRON4EK_STEAMDECK_PREFERRED_TAG}"
 DXVK_VERSION = "v2.6.2"
 DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/dxvk-2.6.2.tar.gz"
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.7"
+SCRIPT_VERSION = "1.5.8"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1628,28 +1628,28 @@ def _maybe_repair_steamdeck_runner(
     auto_install: bool = True,
 ) -> pathlib.Path:
     """
-    DE: Erkennt sowohl den veralteten Steam-Deck-Runner `wine-11.23-staging` (Wine-11.13+-RawInput-Bug)
-        als auch falsch bestückte Ordner (z. B. wine-12.0-rc2 in wine-11.12-staging), auch wenn sie
-        über ares35-local.json direkt ausgewählt wurden. Bei `auto_install=True` wird automatisch
-        `wine-11.12-staging` installiert bzw. verwendet (der alte 11.23-Ordner bleibt unangetastet).
-    EN: Detects both the legacy Steam Deck runner `wine-11.23-staging` (Wine 11.13+ RawInput bug)
-        and mismatched folders (e.g. wine-12.0-rc2 inside wine-11.12-staging), even when selected
-        directly via ares35-local.json. When `auto_install=True`, installs/uses `wine-11.12-staging`
-        automatically (leaving the old 11.23 folder untouched).
+    DE: Erkennt sowohl den fehlerhaft getesteten `wine-11.12-staging` (aus v1.5.7) als auch
+        falsch bestückte Ordner (z. B. wine-12.0-rc2 in wine-11.23-staging), auch wenn sie über
+        ares35-local.json direkt ausgewählt wurden. Bei `auto_install=True` wird automatisch
+        `wine-11.23-staging` installiert bzw. verwendet (der alte 11.12-Ordner bleibt unangetastet).
+    EN: Detects both the broken-on-Deck `wine-11.12-staging` (from v1.5.7) and mismatched
+        folders (e.g. wine-12.0-rc2 inside wine-11.23-staging), even when selected directly
+        via ares35-local.json. When `auto_install=True`, installs/uses `wine-11.23-staging`
+        automatically (leaving the old 11.12 folder untouched).
     """
     if runner_path.parent.name == "bin" and KRON4EK_STEAMDECK_LEGACY_DIR_NAME.lower() in runner_path.parent.parent.name.lower():
         new_dir = default_steamdeck_runner_dir()
         new_bin = new_dir / "bin" / "wine"
         if new_bin.is_file() and not _steamdeck_runner_mismatch_reason(new_dir):
             print(
-                f"[Steam Deck] Switching from legacy {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} "
-                f"(RawInput/mouselook bug) to {new_bin}."
+                f"[Steam Deck] Switching from {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} "
+                f"(input/UI issues on Deck) back to verified {new_bin}."
             )
             return new_bin
         if auto_install:
             print(
-                f"[Steam Deck] Legacy {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} detected "
-                "(Wine 11.13+ RawInput/mouselook bug) – installing "
+                f"[Steam Deck] {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} detected "
+                "(input/UI issues on Steam Deck) – installing verified "
                 f"{KRON4EK_STEAMDECK_ASSET_NAME} side-by-side into {new_dir}..."
             )
             try:
@@ -1662,7 +1662,7 @@ def _maybe_repair_steamdeck_runner(
                 )
                 return runner_path
         print(
-            f"[Steam Deck] WARNING: Legacy {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} breaks mouselook under XWayland/Gamescope. "
+            f"[Steam Deck] WARNING: {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} had input/UI issues on Steam Deck. "
             f"Recommended: python3 ares35-linux.py install-runner ({KRON4EK_STEAMDECK_RUNNER_DIR_NAME})",
             file=sys.stderr,
         )
@@ -2281,11 +2281,12 @@ def is_steam_deck_gaming_mode(env: Optional[Mapping[str, str]] = None) -> bool:
 
 def _steamdeck_x11_marker_is_current(marker_path: pathlib.Path) -> bool:
     """
-    DE: Prüft, ob der Steam-Deck-X11-Marker bereits die aktuellen Werte
-        (UseTakeFocus=Y, GrabFullscreen=Y) enthält. Ältere Marker (N/N) lösen
-        einmalig eine automatische Migration aus.
-    EN: Checks whether the Steam Deck X11 marker already records the current values
-        (UseTakeFocus=Y, GrabFullscreen=Y). Older N/N markers trigger a one-time migration.
+    DE: Prüft, ob der Steam-Deck-X11-Marker bereits die verifizierten Werte
+        (UseTakeFocus=N, GrabFullscreen=N) enthält. Ältere Y/Y-Marker (z. B. v1.5.7)
+        lösen einmalig eine automatische Migration zurück auf N/N aus.
+    EN: Checks whether the Steam Deck X11 marker already records the verified values
+        (UseTakeFocus=N, GrabFullscreen=N). Older Y/Y markers (e.g. v1.5.7) trigger
+        a one-time migration back to N/N.
     """
     if not marker_path.is_file():
         return False
@@ -2293,7 +2294,138 @@ def _steamdeck_x11_marker_is_current(marker_path: pathlib.Path) -> bool:
         text = marker_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return False
-    return "UseTakeFocus=Y" in text and "GrabFullscreen=Y" in text
+    return "UseTakeFocus=N" in text and "GrabFullscreen=N" in text
+
+
+def ensure_steamdeck_libxi32(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    lib_dir: Optional[pathlib.Path] = None,
+    steam_common_dir: Optional[pathlib.Path] = None,
+) -> Optional[pathlib.Path]:
+    """
+    DE: Stellt auf SteamOS eine 32-Bit-`libXi.so.6` lokal unter
+        `~/.local/share/ares35-linux/lib32/` bereit (kopiert aus SteamLinuxRuntime_4
+        bzw. einem anderen SteamLinuxRuntime). Auf SteamOS fehlt `/usr/lib32/libXi.so.6`,
+        wodurch Wine XInput 2.0 / XI_RawMotion nicht laden kann und die Kamera/Maus-Deltas
+        im Spiel auf 0 bleiben. Auf Desktop-Linux oder wenn systemweit vorhanden: No-op.
+    EN: On SteamOS, provisions a 32-bit `libXi.so.6` locally inside
+        `~/.local/share/ares35-linux/lib32/` (copied from SteamLinuxRuntime_4 or another
+        SteamLinuxRuntime). SteamOS omits `/usr/lib32/libXi.so.6`, preventing Wine from
+        loading XInput 2.0 / XI_RawMotion and yielding zero WM_INPUT camera deltas.
+        No-op on Desktop Linux or when already present system-wide.
+    """
+    if not detect_steam_deck(env=env)[0]:
+        return None
+    target_dir = lib_dir or (pathlib.Path.home() / ".local" / "share" / "ares35-linux" / "lib32")
+    local_link = target_dir / "libXi.so.6"
+    if local_link.exists():
+        return target_dir
+    for sys_path in (
+        pathlib.Path("/usr/lib32/libXi.so.6"),
+        pathlib.Path("/usr/lib/i386-linux-gnu/libXi.so.6"),
+        pathlib.Path("/lib/i386-linux-gnu/libXi.so.6"),
+    ):
+        if sys_path.exists():
+            return None
+    common = steam_common_dir or (pathlib.Path.home() / ".local" / "share" / "Steam" / "steamapps" / "common")
+    if not common.is_dir():
+        return None
+    candidates: List[pathlib.Path] = []
+    preferred = common / "SteamLinuxRuntime_4"
+    search_roots = [preferred] + sorted(p for p in common.glob("SteamLinuxRuntime*") if p != preferred)
+    for root in search_roots:
+        if not root.is_dir():
+            continue
+        for hit in sorted(root.glob("**/files/lib/i386-linux-gnu/libXi.so.6*")):
+            if hit.is_file() and not hit.is_symlink():
+                candidates.append(hit)
+                break
+        if candidates:
+            break
+    if not candidates:
+        print(
+            "[Steam Deck] WARNING: 32-bit libXi.so.6 not found in system or SteamLinuxRuntime – "
+            "camera look (XInput 2.0 Raw Input) may not work.",
+            file=sys.stderr,
+        )
+        return None
+    src = candidates[0]
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dst = target_dir / src.name
+        shutil.copy2(src, dst)
+        os.chmod(dst, 0o755)
+        if local_link.is_symlink() or local_link.exists():
+            local_link.unlink()
+        if dst.name != "libXi.so.6":
+            local_link.symlink_to(dst.name)
+        print(f"[Steam Deck] Provisioned 32-bit libXi.so.6 from {src.parent} -> {local_link}")
+        return target_dir
+    except OSError as exc:
+        print(f"[Steam Deck] Note: Could not copy 32-bit libXi.so.6 ({exc}).", file=sys.stderr)
+        return None
+
+
+def _start_steamdeck_focus_helper(game_pid: int, orig_ld_library_path: str, env: Mapping[str, str]) -> Optional[subprocess.Popen]:
+    """
+    DE: Startet im Steam-Deck-Gaming-Mode (`gamescope-explorer`) einen schlanken
+        X11-Hintergrundhelfer, der das gemappte Firefall-Fenster per `xdotool windowfocus`
+        fokussiert, damit `STEAM + X` nicht im `explorer.exe`-Container hängen bleibt.
+    EN: In Steam Deck Gaming Mode (`gamescope-explorer`), starts a lightweight background
+        X11 helper that focuses the mapped Firefall window via `xdotool windowfocus` so
+        `STEAM + X` keyboard input reaches the game instead of the `explorer.exe` container.
+    """
+    if not env.get("DISPLAY"):
+        return None
+    if not (shutil.which("xdotool") and shutil.which("xwininfo")):
+        print("[Steam Deck] Note: xdotool/xwininfo missing – skipping Gaming Mode focus helper.")
+        return None
+    helper_script = r"""
+set +e
+FIRE_WID=""
+for _i in $(seq 1 90); do
+    kill -0 "$1" 2>/dev/null || exit 0
+    for _wid in $(xdotool search --name "Firefall" 2>/dev/null); do
+        case "$_wid" in ''|*[!0-9]*) continue ;; esac
+        _name="$(xdotool getwindowname "$_wid" 2>/dev/null || true)"
+        _class="$(xprop -id "$_wid" WM_CLASS 2>/dev/null || true)"
+        case "$_name" in *[Ll]auncher*|*"Wine Desktop"*|*[Ee]xplorer*) continue ;; esac
+        case "$_class" in *[Ee]xplorer*|*[Pp]ython*|*[Ll]auncher*) continue ;; esac
+        _low="$(printf '%s' "$_name" | tr 'A-Z' 'a-z')"
+        case "$_low" in *firefall*) ;; *) continue ;; esac
+        _info="$(xwininfo -id "$_wid" 2>/dev/null || true)"
+        case "$_info" in
+            *"Map State:"*"IsViewable"*) ;;
+            *"Map State:"*) continue ;;
+        esac
+        _w="$(printf '%s\n' "$_info" | sed -n 's/.*Width:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)"
+        if [ -n "$_w" ] && [ "$_w" -lt 200 ]; then continue; fi
+        FIRE_WID="$_wid"
+        break 2
+    done
+    sleep 1
+done
+[ -n "$FIRE_WID" ] || exit 0
+sleep 2
+kill -0 "$1" 2>/dev/null || exit 0
+xdotool windowfocus "$FIRE_WID" >/dev/null 2>&1 || true
+"""
+    helper_env = dict(env)
+    helper_env.pop("LD_PRELOAD", None)
+    if orig_ld_library_path:
+        helper_env["LD_LIBRARY_PATH"] = orig_ld_library_path
+    else:
+        helper_env.pop("LD_LIBRARY_PATH", None)
+    try:
+        return subprocess.Popen(
+            ["bash", "-c", helper_script, "ares35-focus-helper", str(game_pid)],
+            env=helper_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return None
 
 
 def ensure_steamdeck_x11_driver_reg(
@@ -2304,13 +2436,11 @@ def ensure_steamdeck_x11_driver_reg(
     env: Dict[str, str],
 ) -> bool:
     """
-    DE: Setzt auf dem Steam Deck UseTakeFocus="Y" und GrabFullscreen="Y" in der Wine-Registry,
-        um Pointer-Lock/Mouselook im Desktop-Modus sowie die Re-Aktivierung nach Alt+Tab zu
-        ermöglichen (idempotent per Marker-Datei; migriert ältere N/N-Marker automatisch).
+    DE: Setzt auf dem Steam Deck UseTakeFocus="N" und GrabFullscreen="N" in der Wine-Registry
+        (verifiziert im Desktop Mode & Gaming Mode; migriert ältere Y/Y-Marker automatisch).
         Auf normalem Desktop-Linux wird nichts geändert.
-    EN: On Steam Deck, sets UseTakeFocus="Y" and GrabFullscreen="Y" in the Wine registry
-        to allow pointer-lock/mouselook in Desktop Mode and focus recovery after Alt+Tab
-        (idempotent via marker file; migrates older N/N markers automatically).
+    EN: On Steam Deck, sets UseTakeFocus="N" and GrabFullscreen="N" in the Wine registry
+        (verified in Desktop Mode & Gaming Mode; migrates older Y/Y markers automatically).
         No-op on regular Desktop Linux.
     """
     if not detect_steam_deck(env=env)[0]:
@@ -2323,8 +2453,8 @@ def ensure_steamdeck_x11_driver_reg(
     reg_text = (
         "Windows Registry Editor Version 5.00\r\n\r\n"
         "[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n"
-        '"UseTakeFocus"="Y"\r\n'
-        '"GrabFullscreen"="Y"\r\n'
+        '"UseTakeFocus"="N"\r\n'
+        '"GrabFullscreen"="N"\r\n'
     )
     try:
         prefix_dir.mkdir(parents=True, exist_ok=True)
@@ -2338,8 +2468,8 @@ def ensure_steamdeck_x11_driver_reg(
         )
         proc.wait()
         if proc.returncode == 0:
-            marker.write_text("UseTakeFocus=Y\nGrabFullscreen=Y\n", encoding="utf-8")
-            print("[Steam Deck] Applied Wine X11 Driver fix (UseTakeFocus=Y, GrabFullscreen=Y).")
+            marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
+            print("[Steam Deck] Applied Wine X11 Driver focus fix (UseTakeFocus=N, GrabFullscreen=N).")
             return True
         print(f"[Steam Deck] Note: Wine X11 Driver registry import exited with code {proc.returncode}.")
     except Exception as exc:
@@ -2504,9 +2634,9 @@ def build_game_launch_cmd(
         return base_cmd, "desktop-default"
     if runner_path.name == "wine-steamdeck":
         return base_cmd, "steamdeck-wrapper"
-    if is_steam_deck_gaming_mode(active_env):
-        return base_cmd, "steamdeck-gamescope"
     if str(active_env.get("ARES35_STEAMDECK_DESKTOP", "1")).strip().lower() in ("0", "false", "no", "off"):
+        if is_steam_deck_gaming_mode(active_env):
+            return base_cmd, "steamdeck-gamescope"
         return base_cmd, "steamdeck-desktop-explorer-disabled"
     if runner_kind != "wine":
         return base_cmd, "desktop-default"
@@ -2524,7 +2654,12 @@ def build_game_launch_cmd(
             res = "1280x800"
     else:
         res = "1280x800"
-    return ["explorer", f"/desktop=ARES35,{res}"] + base_cmd, "steamdeck-desktop-explorer"
+    # DE: Im Steam-Deck-Gaming-Mode ebenfalls explorer /desktop nutzen (vermeidet Whitescreen
+    #     vor Swapchain-Erstellung; kombiniert mit ENABLE_GAMESCOPE_WSI=0 + focus-helper).
+    # EN: Also use explorer /desktop in Steam Deck Gaming Mode (avoids whitescreen before
+    #     swapchain creation; paired with ENABLE_GAMESCOPE_WSI=0 + focus-helper).
+    mode_name = "steamdeck-gamescope-explorer" if is_steam_deck_gaming_mode(active_env) else "steamdeck-desktop-explorer"
+    return ["explorer", f"/desktop=ARES35,{res}"] + base_cmd, mode_name
 
 
 def prepare_ca_bundle(install_dir: pathlib.Path, prefix_dir: pathlib.Path) -> Optional[pathlib.Path]:
@@ -2601,6 +2736,26 @@ def build_runner_env(
             env["VK_DRIVER_FILES"] = saved_icd
         elif isinstance(saved_drv, str) and saved_drv and not (isinstance(saved_icd, str) and saved_icd):
             env["VK_ICD_FILENAMES"] = saved_drv
+        # DE: Im Steam-Gaming-Mode setzt Steam oft WINEDLLOVERRIDES vorab, wodurch env.setdefault
+        #     d3d9=n übersprungen würde (führt zu WineD3D-Whitescreen). Gespeichertes d3d9=n erzwingen!
+        # EN: In Steam Gaming Mode, Steam may pre-set WINEDLLOVERRIDES so env.setdefault would skip
+        #     d3d9=n (causing a WineD3D whitescreen). Ensure saved d3d9=n is merged in!
+        saved_ovr = saved_env.get("WINEDLLOVERRIDES")
+        if isinstance(saved_ovr, str) and _winedlloverrides_has_native(saved_ovr, "d3d9"):
+            env["WINEDLLOVERRIDES"] = _merge_winedlloverride(env.get("WINEDLLOVERRIDES", ""), "d3d9", "n")
+    # DE: Steam-Deck-spezifische Laufzeit-Fixes (Gaming Mode WSI aus & 32-Bit libXi.so.6 für Raw Input).
+    # EN: Steam Deck runtime fixes (disable Gamescope WSI in Gaming Mode & provide 32-bit libXi.so.6).
+    if detect_steam_deck(env=env)[0]:
+        if for_game and is_steam_deck_gaming_mode(env):
+            env["ENABLE_GAMESCOPE_WSI"] = "0"
+            env["DISABLE_GAMESCOPE_WSI"] = "1"
+        if for_game:
+            libxi_dir = ensure_steamdeck_libxi32(env=env)
+            if libxi_dir is not None:
+                cur_ld = env.get("LD_LIBRARY_PATH", "")
+                ld_parts = [p for p in cur_ld.split(":") if p]
+                if str(libxi_dir) not in ld_parts:
+                    env["LD_LIBRARY_PATH"] = f"{libxi_dir}:{cur_ld}" if cur_ld else str(libxi_dir)
     prefix_dir.mkdir(parents=True, exist_ok=True)
     if runner_kind == "proton":
         env["STEAM_COMPAT_DATA_PATH"] = str(prefix_dir)
@@ -3279,6 +3434,7 @@ def play_game(
 
     write_firefall_ini(install_dir, cfg.address, handoff_email=handoff_email)
     _disable_d3d9_shim_if_dxvk(install_dir, prefix_dir)
+    orig_ld_library_path = os.environ.get("LD_LIBRARY_PATH", "")
     env = build_runner_env(install_dir, prefix_dir, runner_kind, for_game=True, debug=debug)
     env["SteamAppId"] = "227700"
 
@@ -3389,6 +3545,9 @@ def play_game(
         wait_children=True,
         log_file=log_file,
     )
+    focus_helper_proc: Optional[subprocess.Popen] = None
+    if launch_mode == "steamdeck-gamescope-explorer":
+        focus_helper_proc = _start_steamdeck_focus_helper(proc.pid, orig_ld_library_path, env)
     if callable(on_launched):
         try:
             on_launched()
@@ -3427,6 +3586,15 @@ def play_game(
                 subprocess.run([str(wineserver), "-w"], env=env)
     finally:
         stop_event.set()
+        if focus_helper_proc is not None and focus_helper_proc.poll() is None:
+            try:
+                focus_helper_proc.terminate()
+                focus_helper_proc.wait(timeout=2)
+            except Exception:
+                try:
+                    focus_helper_proc.kill()
+                except Exception:
+                    pass
         fh = getattr(proc, "_ares35_log_fh", None)
         if fh is not None:
             try:
@@ -3814,9 +3982,12 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         # Steam Deck Desktop Mode wraps in explorer virtual desktop
         cmd_sd, mode_sd = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
         assert mode_sd == "steamdeck-desktop-explorer" and cmd_sd[:2] == ["explorer", "/desktop=ARES35,1280x800"]
-        # Steam Deck Gaming Mode launches directly in Gamescope
+        # Steam Deck Gaming Mode (non-Proton Wine) uses gamescope-explorer + focus helper (avoids whitescreen)
         cmd_gm, mode_gm = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
-        assert mode_gm == "steamdeck-gamescope" and cmd_gm == [str(dummy_exe), "--app=Firefall"]
+        assert mode_gm == "steamdeck-gamescope-explorer" and cmd_gm[:2] == ["explorer", "/desktop=ARES35,1280x800"]
+        # Steam Deck Gaming Mode with explicit opt-out launches directly in Gamescope
+        cmd_gmd, mode_gmd = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/usr/bin/wine"), "wine", env={"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "ARES35_STEAMDECK_DESKTOP": "0"}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
+        assert mode_gmd == "steamdeck-gamescope" and cmd_gmd == [str(dummy_exe), "--app=Firefall"]
         # Existing manual wine-steamdeck wrapper is never double-wrapped
         cmd_wr, mode_wr = build_game_launch_cmd(dummy_exe, dummy_args, pathlib.Path("/home/deck/bin/wine-steamdeck"), "wine", env={}, dmi_dir=fake_dmi_oled, os_release_path=fake_os_desktop)
         assert mode_wr == "steamdeck-wrapper" and cmd_wr == [str(dummy_exe), "--app=Firefall"]
@@ -3834,11 +4005,11 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
             os_release_path=fake_os_desktop,
         )
         assert mode_kp == "steamdeck-proton-no-explorer" and cmd_kp == [str(dummy_exe), "--app=Firefall"]
-        # Recommended Steam Deck runner (wine-11.12-staging) uses explorer /desktop in Desktop Mode
+        # Recommended Steam Deck runner (wine-11.23-staging) uses explorer /desktop in Desktop Mode
         cmd_st, mode_st = build_game_launch_cmd(
             dummy_exe,
             dummy_args,
-            pathlib.Path("/home/deck/.local/share/ares35-linux/runners/wine-11.12-staging/bin/wine"),
+            pathlib.Path("/home/deck/.local/share/ares35-linux/runners/wine-11.23-staging/bin/wine"),
             "wine",
             env={},
             dmi_dir=fake_dmi_lcd,
@@ -3846,16 +4017,18 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         )
         assert mode_st == "steamdeck-desktop-explorer" and cmd_st[:2] == ["explorer", "/desktop=ARES35,1280x800"]
 
-        # X11 driver marker migration check (legacy N/N marker triggers refresh, Y/Y marker stays current)
+        # X11 driver marker migration check (v1.5.7 Y/Y marker migrates back to verified N/N)
         x11_marker = td_path / ".ares35-steamdeck-x11-reg-installed"
-        x11_marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
-        assert _steamdeck_x11_marker_is_current(x11_marker) is False
         x11_marker.write_text("UseTakeFocus=Y\nGrabFullscreen=Y\n", encoding="utf-8")
+        assert _steamdeck_x11_marker_is_current(x11_marker) is False
+        x11_marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
         assert _steamdeck_x11_marker_is_current(x11_marker) is True
-        # Version boundary helper check for new recommended tag 11.12
-        assert _version_token_matches("wine-11.12 (Staging)", "11.12") is True
-        assert _version_token_matches("wine-11.120 (Staging)", "11.12") is False
-        assert _version_token_matches("wine-11.23 (Staging)", "11.12") is False
+        # Version boundary helper check for verified tag 11.23
+        assert _version_token_matches("wine-11.23 (Staging)", "11.23") is True
+        assert _version_token_matches("wine-11.230 (Staging)", "11.23") is False
+        assert _version_token_matches("wine-11.12 (Staging)", "11.23") is False
+        # d3d9=n override merge preserves Steam pre-set overrides
+        assert _merge_winedlloverride("winemenubuilder.exe=d", "d3d9", "n") == "winemenubuilder.exe=d;d3d9=n"
 
         # DX9 native shader DLL & WINEDLLOVERRIDES checks (offline, synthetic prefixes)
         assert _winedlloverrides_has_native("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43") is True

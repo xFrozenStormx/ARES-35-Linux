@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# EN: Steam Deck dual-mode wrapper for ARES-35 (FirefallClient.exe) using Kron4ek wine-11.23-staging
+# Steam Deck dual-mode wrapper for ARES-35 (FirefallClient.exe) using Kron4ek wine-11.23-staging
 # (non-Proton Wine Staging, avoiding Proton 11's input/ntsync quirks):
 # - Desktop Mode (GAMESCOPE_WAYLAND_DISPLAY unset):
 #   Runs FirefallClient.exe inside a 1280x800 Wine Virtual Desktop so it avoids
@@ -10,13 +10,6 @@ set -euo pipefail
 #   Runs directly inside Steam's native gamescope at 1280x800.
 # - Any other Wine invocation (reg, winecfg, winetricks, etc.):
 #   Passed straight through to REAL_WINE.
-#
-# DE: Dual-Mode-Wrapper für ARES-35 (FirefallClient.exe) auf dem Steam Deck mit Kron4ek wine-11.23-staging
-# (reines Wine Staging ohne Proton-Patches, um Eingabe-/ntsync-Probleme von Proton 11 zu umgehen):
-# - Desktop Mode (GAMESCOPE_WAYLAND_DISPLAY leer): startet im virtuellen Wine-Desktop (1280x800),
-#   um das gedrehte XWayland-EDID (800x1280) und libei-Fehler bei verschachteltem gamescope zu vermeiden.
-# - Gaming Mode (GAMESCOPE_WAYLAND_DISPLAY gesetzt): startet direkt in Steams nativem gamescope.
-# - Alle übrigen Wine-Aufrufe (reg, winecfg, winetricks usw.): direkte Weiterleitung an REAL_WINE.
 REAL_WINE="/home/deck/.local/share/ares35-linux/runners/wine-11.23-staging/bin/wine"
 LOG_FILE="/home/deck/Games/ARES-35 Game/wine-steamdeck.log"
 
@@ -24,7 +17,7 @@ if [[ "${1:-}" == *FirefallClient.exe ]]; then
     if [[ -z "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]]; then
         MODE="desktop-explorer"
     else
-        MODE="direct-gamescope"
+        MODE="gamescope-explorer"
     fi
     {
         echo "=== $(date -Is) mode=$MODE ==="
@@ -34,10 +27,214 @@ if [[ "${1:-}" == *FirefallClient.exe ]]; then
         echo "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-}"
         echo "SteamGameId=${SteamGameId:-}"
         echo "STEAM_GAMEPADUI=${STEAM_GAMEPADUI:-}"
+        echo "WINEPREFIX=${WINEPREFIX:-}"
+        echo "WINEDLLOVERRIDES_IN=${WINEDLLOVERRIDES:-}"
+        echo "DXVK_CONFIG_FILE_IN=${DXVK_CONFIG_FILE:-}"
+        echo "VK_ICD_FILENAMES_IN=${VK_ICD_FILENAMES:-}"
+        echo "vk_xwayland_wait_ready=${vk_xwayland_wait_ready:-}"
+        echo "LD_PRELOAD=${LD_PRELOAD:-}"
         echo "ARGS=$*"
     } >> "$LOG_FILE" 2>&1
 
-    if [[ "$MODE" == "desktop-explorer" ]]; then
+    # Ensure DXVK d3d9 override and Steam Deck ICD/config are always set for FirefallClient.exe
+    # (Gaming Mode / Steam may pre-set WINEDLLOVERRIDES, causing env.setdefault in the launcher to skip it.)
+    if [[ -z "${WINEDLLOVERRIDES:-}" ]]; then
+        export WINEDLLOVERRIDES="d3d9=n"
+    elif [[ ";${WINEDLLOVERRIDES};" != *";d3d9="* ]]; then
+        export WINEDLLOVERRIDES="${WINEDLLOVERRIDES};d3d9=n"
+    fi
+    if [[ -z "${DXVK_CONFIG_FILE:-}" && -f "/home/deck/Games/ARES-35 Game/dxvk.conf" ]]; then
+        export DXVK_CONFIG_FILE="/home/deck/Games/ARES-35 Game/dxvk.conf"
+    fi
+    if [[ -z "${VK_ICD_FILENAMES:-}" && -f "/usr/share/vulkan/icd.d/radeon_icd.i686.json" ]]; then
+        export VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/radeon_icd.i686.json"
+    fi
+
+    # Provide 32-bit libXi.so.6 (missing in SteamOS /usr/lib32) so Wine XInput 2.0
+    # can register XI_RawMotion and deliver WM_INPUT mouse deltas for camera look.
+    ORIG_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+    ARES_LIB32_DIR="/home/deck/.local/share/ares35-linux/lib32"
+    if [[ -d "$ARES_LIB32_DIR" ]]; then
+        if [[ -z "${LD_LIBRARY_PATH:-}" ]]; then
+            export LD_LIBRARY_PATH="$ARES_LIB32_DIR"
+        elif [[ ":${LD_LIBRARY_PATH}:" != *":${ARES_LIB32_DIR}:"* ]]; then
+            export LD_LIBRARY_PATH="${ARES_LIB32_DIR}:${LD_LIBRARY_PATH}"
+        fi
+    fi
+
+    # Disable Gamescope WSI (XWayland bypass) in Gaming Mode so DXVK presents
+    # via standard X11/XWayland into gamescope (prevents hang/whitescreen before swapchain creation).
+    if [[ "$MODE" == "direct-gamescope" || "$MODE" == "gamescope-explorer" ]]; then
+        export ENABLE_GAMESCOPE_WSI=0
+        export DISABLE_GAMESCOPE_WSI=1
+    fi
+
+    # Set rd.videoMode per mode (0 = Windowed for direct-gamescope, 3 = Borderless for desktop-explorer)
+    SETTINGS_CON="/home/deck/Games/ARES-35 Game/.wine32-prefix/drive_c/users/deck/AppData/Local/Red 5 Studios/ARES35-Online/settings.con"
+    if [[ "$MODE" == "direct-gamescope" ]]; then
+        DESIRED_VIDEO_MODE="0"
+    else
+        DESIRED_VIDEO_MODE="3"
+    fi
+    if [[ -f "$SETTINGS_CON" ]]; then
+        sed -i -E "s/^SetSave rd\\.videoMode \"[0-9]+\"/SetSave rd.videoMode \"${DESIRED_VIDEO_MODE}\"/" "$SETTINGS_CON"
+        echo "VIDEO_MODE_LINE=$(grep '^SetSave rd\.videoMode ' "$SETTINGS_CON" || true)" >> "$LOG_FILE"
+    fi
+
+    # Set X11 Driver UseTakeFocus per mode (UseTakeFocus=N works in both Desktop Mode and Gaming Mode;
+    # UseTakeFocus=Y was tested in Gaming Mode and did not fix password-field typing).
+    # Verbose WINEDEBUG tracing (+key,+event,+cursor,+rawinput,+dinput) was disabled after verifying the libXi.so.6 fix.
+    DESIRED_TAKE_FOCUS="N"
+    if "$REAL_WINE" reg add 'HKCU\Software\Wine\X11 Driver' /v UseTakeFocus /t REG_SZ /d "$DESIRED_TAKE_FOCUS" /f >> "$LOG_FILE" 2>&1; then
+        echo "USE_TAKE_FOCUS_SET=$DESIRED_TAKE_FOCUS" >> "$LOG_FILE"
+    else
+        echo "USE_TAKE_FOCUS_SET_FAILED=$DESIRED_TAKE_FOCUS" >> "$LOG_FILE"
+    fi
+
+    {
+        echo "WINEDLLOVERRIDES_OUT=${WINEDLLOVERRIDES}"
+        echo "DXVK_CONFIG_FILE_OUT=${DXVK_CONFIG_FILE:-}"
+        echo "VK_ICD_FILENAMES_OUT=${VK_ICD_FILENAMES:-}"
+        echo "ENABLE_GAMESCOPE_WSI_OUT=${ENABLE_GAMESCOPE_WSI:-}"
+        echo "DISABLE_GAMESCOPE_WSI_OUT=${DISABLE_GAMESCOPE_WSI:-}"
+        echo "LD_LIBRARY_PATH_OUT=${LD_LIBRARY_PATH:-}"
+        echo "WINEDEBUG_OUT=${WINEDEBUG:-}"
+    } >> "$LOG_FILE" 2>&1
+
+    if [[ "$MODE" == "gamescope-explorer" ]]; then
+        "$REAL_WINE" explorer /desktop=ARES35,1280x800 "$@" >> "$LOG_FILE" 2>&1 &
+        GAME_PID=$!
+        HELPER_PID=""
+        cleanup_focus_helper() {
+            if [[ -n "$HELPER_PID" ]] && kill -0 "$HELPER_PID" 2>/dev/null; then
+                kill "$HELPER_PID" 2>/dev/null || true
+                wait "$HELPER_PID" 2>/dev/null || true
+            fi
+            HELPER_PID=""
+        }
+        trap cleanup_focus_helper EXIT INT TERM
+
+        (
+            set +e
+            set +o pipefail
+            unset LD_PRELOAD
+            if [[ -n "$ORIG_LD_LIBRARY_PATH" ]]; then
+                export LD_LIBRARY_PATH="$ORIG_LD_LIBRARY_PATH"
+            else
+                unset LD_LIBRARY_PATH
+            fi
+            if [[ -z "${DISPLAY:-}" ]]; then
+                echo "[focus-helper] $(date -Is) DISPLAY unset, skipping" >> "$LOG_FILE"
+                exit 0
+            fi
+            if ! command -v xdotool >/dev/null 2>&1 || ! command -v xwininfo >/dev/null 2>&1; then
+                echo "[focus-helper] $(date -Is) xdotool or xwininfo missing, skipping" >> "$LOG_FILE"
+                exit 0
+            fi
+
+            _fmt_wid() {
+                if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
+                    printf '%s (0x%x)' "$1" "$1"
+                else
+                    printf '%s' "${1:-}"
+                fi
+            }
+
+            FIRE_WID=""
+            FIRE_NAME=""
+            FIRE_CLASS=""
+            for _i in $(seq 1 90); do
+                kill -0 "$GAME_PID" 2>/dev/null || exit 0
+                for _wid in $(xdotool search --name "Firefall" 2>/dev/null); do
+                    [[ "$_wid" =~ ^[0-9]+$ ]] || continue
+                    _name="$(xdotool getwindowname "$_wid" 2>/dev/null || true)"
+                    _class="$(xprop -id "$_wid" WM_CLASS 2>/dev/null || true)"
+                    # Only target Firefall game window, never explorer / Wine Desktop / Launcher
+                    case "$_name" in
+                        *[Ll]auncher*|*"Wine Desktop"*|*[Ee]xplorer*) continue ;;
+                    esac
+                    case "$_class" in
+                        *[Ee]xplorer*|*[Pp]ython*|*[Ll]auncher*) continue ;;
+                    esac
+                    if [[ "${_name,,}" != *firefall* ]]; then
+                        continue
+                    fi
+                    # Skip unmapped or tiny helper/splash windows before the real game window maps
+                    _info="$(xwininfo -id "$_wid" 2>/dev/null || true)"
+                    if [[ "$_info" == *"Map State:"* && "$_info" != *"Map State: IsViewable"* ]]; then
+                        continue
+                    fi
+                    if [[ "$_info" =~ Width:[[:space:]]*([0-9]+) ]] && (( BASH_REMATCH[1] < 200 )); then
+                        continue
+                    fi
+                    FIRE_WID="$_wid"
+                    FIRE_NAME="$_name"
+                    FIRE_CLASS="$_class"
+                    break 2
+                done
+                sleep 1
+            done
+
+            kill -0 "$GAME_PID" 2>/dev/null || exit 0
+            if [[ -z "$FIRE_WID" ]]; then
+                {
+                    echo "=== [focus-helper] $(date -Is) Firefall window not found within timeout ==="
+                    echo "--- xwininfo -root -tree ---"
+                    xwininfo -root -tree 2>&1 || true
+                    echo "--- xdotool getwindowfocus ---"
+                    _cur="$(xdotool getwindowfocus 2>/dev/null || true)"
+                    if [[ "$_cur" =~ ^[0-9]+$ ]]; then
+                        echo "focus_wid=$(_fmt_wid "$_cur")"
+                        echo "focus_name=$(xdotool getwindowname "$_cur" 2>&1 || true)"
+                    else
+                        echo "focus_wid=$(xdotool getwindowfocus 2>&1 || true)"
+                    fi
+                } >> "$LOG_FILE"
+                exit 0
+            fi
+
+            # Brief settle delay so the window finishes mapping inside the virtual desktop
+            sleep 2
+            kill -0 "$GAME_PID" 2>/dev/null || exit 0
+
+            {
+                echo "=== [focus-helper] $(date -Is) found FIRE_WID=$(_fmt_wid "$FIRE_WID") ==="
+                echo "FIRE_NAME=$FIRE_NAME"
+                echo "FIRE_CLASS=$FIRE_CLASS"
+                echo "--- xwininfo -root -tree ---"
+                xwininfo -root -tree 2>&1 || true
+                echo "--- BEFORE xdotool windowfocus ---"
+                _before="$(xdotool getwindowfocus 2>/dev/null || true)"
+                if [[ "$_before" =~ ^[0-9]+$ ]]; then
+                    echo "focus_before_wid=$(_fmt_wid "$_before")"
+                    echo "focus_before_name=$(xdotool getwindowname "$_before" 2>&1 || true)"
+                else
+                    echo "focus_before_wid=$(xdotool getwindowfocus 2>&1 || true)"
+                fi
+                echo "--- xdotool windowfocus $FIRE_WID ---"
+                if xdotool windowfocus "$FIRE_WID" 2>&1; then
+                    echo "windowfocus_rc=0"
+                else
+                    echo "windowfocus_rc=$?"
+                fi
+                echo "--- AFTER xdotool windowfocus ---"
+                _after="$(xdotool getwindowfocus 2>/dev/null || true)"
+                if [[ "$_after" =~ ^[0-9]+$ ]]; then
+                    echo "focus_after_wid=$(_fmt_wid "$_after")"
+                    echo "focus_after_name=$(xdotool getwindowname "$_after" 2>&1 || true)"
+                else
+                    echo "focus_after_wid=$(xdotool getwindowfocus 2>&1 || true)"
+                fi
+                echo "=== [focus-helper] done ==="
+            } >> "$LOG_FILE"
+        ) &
+        HELPER_PID=$!
+
+        EXIT_CODE=0
+        wait "$GAME_PID" || EXIT_CODE=$?
+        cleanup_focus_helper
+        exit "$EXIT_CODE"
+    elif [[ "$MODE" == "desktop-explorer" ]]; then
         exec "$REAL_WINE" explorer /desktop=ARES35,1280x800 "$@" >> "$LOG_FILE" 2>&1
     else
         exec "$REAL_WINE" "$@" >> "$LOG_FILE" 2>&1
