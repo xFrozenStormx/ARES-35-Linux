@@ -530,6 +530,20 @@ def check_invite_offered(cfg: LauncherConfig) -> bool:
         return False
 
 
+def username_has_digits_or_special(login_or_name: str) -> bool:
+    """
+    DE: Prüft, ob ein Benutzername (bzw. bei einer E-Mail der Teil vor dem '@')
+        Zahlen oder Sonderzeichen enthält (alles außer ASCII-Buchstaben A-Z/a-z).
+    EN: Check whether a username (or the local part before '@' for an email address)
+        contains digits or special characters (anything outside ASCII letters A-Z/a-z).
+    """
+    raw = str(login_or_name or "").strip()
+    if not raw:
+        return False
+    target = raw.split("@", 1)[0] if "@" in raw else raw
+    return bool(target) and re.fullmatch(r"[A-Za-z]+", target) is None
+
+
 def redeem_invite(cfg: LauncherConfig, code: str, login: str, password: str) -> Tuple[bool, str]:
     payload = json.dumps(
         {"code": code.strip(), "login": login.strip(), "password": password},
@@ -4029,6 +4043,13 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         assert _version_token_matches("wine-11.12 (Staging)", "11.23") is False
         # d3d9=n override merge preserves Steam pre-set overrides
         assert _merge_winedlloverride("winemenubuilder.exe=d", "d3d9", "n") == "winemenubuilder.exe=d;d3d9=n"
+        # Username digit / special-character warning check
+        assert username_has_digits_or_special("PlayerName") is False
+        assert username_has_digits_or_special("Player@example.com") is False
+        assert username_has_digits_or_special("Player1") is True
+        assert username_has_digits_or_special("Player_One") is True
+        assert username_has_digits_or_special("player.one@example.com") is True
+        assert username_has_digits_or_special("player123@example.com") is True
 
         # DX9 native shader DLL & WINEDLLOVERRIDES checks (offline, synthetic prefixes)
         assert _winedlloverrides_has_native("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43") is True
@@ -6317,7 +6338,16 @@ def main() -> int:
             print("The server is not currently accepting invite codes (or is unreachable).")
             return 1
         code = input("Invite code (A35-...): ").strip()
-        login = input("Desired email (login): ").strip()
+        login = input("Desired email / username (login): ").strip()
+        # DE: Warnung bei Zahlen oder Sonderzeichen (derzeit Server-Probleme).
+        # EN: Warn on digits or special characters (currently causes server issues).
+        if username_has_digits_or_special(login):
+            print(
+                "WARNING / WARNUNG: Your username/login contains digits or special characters. "
+                "There are currently server issues with this – please use letters only (A-Z) if possible.\n"
+                "  (Dein Benutzername/Login enthält Zahlen oder Sonderzeichen. Damit gibt es derzeit "
+                "Server-Probleme – bitte möglichst nur Buchstaben A-Z verwenden.)"
+            )
         pw1 = getpass.getpass("Password (10-128 chars): ")
         pw2 = getpass.getpass("Repeat password: ")
         if pw1 != pw2:

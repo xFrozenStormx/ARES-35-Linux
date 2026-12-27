@@ -20,11 +20,13 @@ EN: ARES-35 Linux - Graphical Setup & Management Assistant (GTK 4 with Tkinter f
 from __future__ import annotations
 
 import argparse
+import html
 import importlib.util
 import io
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -98,6 +100,7 @@ BUILTIN_LOCALES: Dict[str, Dict[str, str]] = {
         "err_need_creds": "Bitte gib E-Mail und Passwort für Download/Update ein.",
         "err_need_invite": "Bitte Invite-Code, E-Mail und zweimal dasselbe Passwort angeben.",
         "err_pw_mismatch": "Die beiden Passwörter stimmen nicht überein.",
+        "username_char_warn": "⚠ Hinweis: Dein Benutzername/Login enthält Zahlen oder Sonderzeichen. Damit gibt es derzeit Probleme auf dem Server – bitte möglichst nur Buchstaben (A–Z) verwenden.",
         "step_install_all": "Vollständige Installation / Update",
         "step_hw_only": "Hardware-Konfiguration & DXVK",
         "step_runner": "Runner-Installation (Wine-Proton Kron4ek)",
@@ -174,6 +177,7 @@ BUILTIN_LOCALES: Dict[str, Dict[str, str]] = {
         "err_need_creds": "Please enter email and password for download/update.",
         "err_need_invite": "Please enter invite code, email, and matching passwords.",
         "err_pw_mismatch": "The two passwords do not match.",
+        "username_char_warn": "⚠ Warning: Your username/login contains digits or special characters. There are currently issues with this on the server – please use letters only (A–Z) if possible.",
         "step_install_all": "Full Install / Update",
         "step_hw_only": "Hardware Configuration & DXVK",
         "step_runner": "Runner Installation (Wine-Proton Kron4ek)",
@@ -385,6 +389,20 @@ class _LineCallbackWriter(io.TextIOBase):
 # DE: Gemeinsamer Controller für Installation, Hardware/DXVK, Runner & Actions
 # EN: Shared controller for installation, hardware/DXVK, runner & quick actions
 # ---------------------------------------------------------------------------
+
+def username_has_digits_or_special(login_or_name: str) -> bool:
+    """
+    DE: Prüft, ob ein Benutzername (bzw. bei E-Mail der Teil vor '@') Zahlen oder
+        Sonderzeichen enthält (alles außer ASCII-Buchstaben A-Z/a-z).
+    EN: Check whether a username (or the local part before '@' for an email) contains
+        digits or special characters (anything outside ASCII letters A-Z/a-z).
+    """
+    raw = str(login_or_name or "").strip()
+    if not raw:
+        return False
+    target = raw.split("@", 1)[0] if "@" in raw else raw
+    return bool(target) and re.fullmatch(r"[A-Za-z]+", target) is None
+
 
 class SetupController:
     def __init__(self) -> None:
@@ -916,13 +934,17 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
             self.email_lbl = Gtk.Label(xalign=0)
             self.email_entry = Gtk.Entry(hexpand=True)
             self.email_entry.set_text(init_email)
+            self.username_warn_lbl = Gtk.Label(xalign=0, wrap=True)
+            self.username_warn_lbl.set_visible(False)
+            self.email_entry.connect("changed", lambda _e: self._update_username_warn())
             self.pw_lbl = Gtk.Label(xalign=0)
             self.pw_entry = Gtk.PasswordEntry(hexpand=True)
             self.pw_entry.set_show_peek_icon(True)
             grid2.attach(self.email_lbl, 0, 0, 1, 1)
             grid2.attach(self.email_entry, 1, 0, 1, 1)
-            grid2.attach(self.pw_lbl, 0, 1, 1, 1)
-            grid2.attach(self.pw_entry, 1, 1, 1, 1)
+            grid2.attach(self.username_warn_lbl, 1, 1, 1, 1)
+            grid2.attach(self.pw_lbl, 0, 2, 1, 1)
+            grid2.attach(self.pw_entry, 1, 2, 1, 1)
             content.append(grid2)
 
             self.invite_expander = Gtk.Expander()
@@ -1122,6 +1144,7 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
             self.ps1_btn.set_label(t("browse_btn"))
             self.sec_acc_lbl.set_text(t("sec_account"))
             self.email_lbl.set_text(t("email_label"))
+            self._update_username_warn()
             self.pw_lbl.set_text(t("password_label"))
             self.pw_entry.set_property("placeholder-text", t("password_hint"))
             self.invite_expander.set_label(t("invite_expander"))
@@ -1318,6 +1341,17 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
 
             threading.Thread(target=_thread, daemon=True).start()
 
+        def _update_username_warn(self) -> None:
+            # DE: Nicht-blockierende Warnung bei Zahlen oder Sonderzeichen im Benutzernamen/Login.
+            # EN: Non-blocking warning when digits or special characters appear in the username/login.
+            val = self.email_entry.get_text().strip()
+            if username_has_digits_or_special(val):
+                escaped = html.escape(i18n.t("username_char_warn"))
+                self.username_warn_lbl.set_markup(f'<span foreground="#e09a38">{escaped}</span>')
+                self.username_warn_lbl.set_visible(True)
+            else:
+                self.username_warn_lbl.set_visible(False)
+
         def _on_full_install(self) -> None:
             ps1_str = self.ps1_entry.get_text().strip()
             if not ps1_str or not pathlib.Path(ps1_str).is_file():
@@ -1328,6 +1362,8 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
             if not email or not pw:
                 self.status_lbl.set_text(i18n.t("err_need_creds"))
                 return
+            if username_has_digits_or_special(email):
+                self._append_log(i18n.t("username_char_warn"))
 
             install_dir = self._game_dir()
             ps1_path = pathlib.Path(ps1_str).expanduser().resolve()
@@ -1411,6 +1447,8 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
 
             def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
                 prog_cb(0.4, i18n.t("step_invite"))
+                if username_has_digits_or_special(email):
+                    log_cb(i18n.t("username_char_warn"))
                 ok, msg = ctrl.redeem_invite(ps1_path, code, email, pw1, log_cb)
                 log_cb(msg)
                 if not ok:
@@ -1689,6 +1727,17 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
     email_lbl = ttk.Label(row_em, width=22)
     email_lbl.pack(side="left")
     ttk.Entry(row_em, textvariable=email_var).pack(side="left", fill="x", expand=True, padx=4)
+    username_warn_lbl = tk.Label(a_frm, text="", fg="#e09a38", wraplength=540, justify="left", anchor="w")
+
+    def _update_tk_username_warn(*_args: object) -> None:
+        if username_has_digits_or_special(email_var.get().strip()):
+            username_warn_lbl.configure(text=i18n.t("username_char_warn"))
+            if not username_warn_lbl.winfo_ismapped():
+                username_warn_lbl.pack(fill="x", padx=(168, 4), pady=(0, 2), before=row_pw)
+        else:
+            username_warn_lbl.pack_forget()
+
+    email_var.trace_add("write", _update_tk_username_warn)
 
     row_pw = ttk.Frame(a_frm)
     row_pw.pack(fill="x", pady=2)
@@ -2962,6 +3011,8 @@ def run_web_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) ->
                 else:
                     def _job(log_cb: Callable[[str], None], prog_cb: Callable[[float, str], None]) -> None:
                         prog_cb(0.4, i18n.t("step_invite"))
+                        if username_has_digits_or_special(email):
+                            log_cb(i18n.t("username_char_warn"))
                         ok, msg = ctrl.redeem_invite(ps1_p, code, email, pw1, log_cb)
                         log_cb(msg)
                         if not ok:
