@@ -97,18 +97,21 @@ SHA256_DIGEST_INFO_PREFIX = bytes.fromhex("3031300d06096086480165030402010500042
 # EN: Default download sources for the recommended runner (Wine-Proton Kron4ek) and DXVK v2.6.2.
 KRON4EK_RELEASES_API = "https://api.github.com/repos/Kron4ek/Wine-Builds/releases?per_page=30"
 KRON4EK_RUNNER_DIR_NAME = "Wine-Proton (Kron4ek) Latest"
-# DE: Empfohlener Non-Proton-Runner für Steam Deck / SteamOS (getestet ohne Proton-Eingabe-/ntsync-Probleme).
-# EN: Recommended non-Proton runner for Steam Deck / SteamOS (tested without Proton input/ntsync quirks).
-KRON4EK_STEAMDECK_RUNNER_DIR_NAME = "wine-11.23-staging"
-KRON4EK_STEAMDECK_PREFERRED_TAG = "11.23"
-KRON4EK_STEAMDECK_ASSET_NAME = "wine-11.23-staging-amd64.tar.xz"
+# DE: Empfohlener Non-Proton-Runner für Steam Deck / SteamOS (vor Wine-11.13-RawInput-Umbau,
+#     um totes Mouselook unter XWayland/Gamescope sowie Proton-Eingabe-/ntsync-Probleme zu vermeiden).
+# EN: Recommended non-Proton runner for Steam Deck / SteamOS (pre-Wine-11.13 RawInput refactor,
+#     avoiding broken mouselook under XWayland/Gamescope and Proton input/ntsync quirks).
+KRON4EK_STEAMDECK_RUNNER_DIR_NAME = "wine-11.12-staging"
+KRON4EK_STEAMDECK_PREFERRED_TAG = "11.12"
+KRON4EK_STEAMDECK_ASSET_NAME = "wine-11.12-staging-amd64.tar.xz"
+KRON4EK_STEAMDECK_LEGACY_DIR_NAME = "wine-11.23-staging"
 KRON4EK_STEAMDECK_TAG_API = f"https://api.github.com/repos/Kron4ek/Wine-Builds/releases/tags/{KRON4EK_STEAMDECK_PREFERRED_TAG}"
 DXVK_VERSION = "v2.6.2"
 DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/dxvk-2.6.2.tar.gz"
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.6"
+SCRIPT_VERSION = "1.5.7"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1625,13 +1628,46 @@ def _maybe_repair_steamdeck_runner(
     auto_install: bool = True,
 ) -> pathlib.Path:
     """
-    DE: Erkennt einen falsch bestückten Steam-Deck-Runner-Ordner (z. B. wine-12.0-rc2 in
-        wine-11.23-staging) auch dann, wenn er über ares35-local.json direkt ausgewählt wurde,
-        und ersetzt ihn bei `auto_install=True` automatisch.
-    EN: Detects a mismatched Steam Deck runner directory (e.g. wine-12.0-rc2 inside
-        wine-11.23-staging) even when selected directly via ares35-local.json, and
-        automatically replaces it when `auto_install=True`.
+    DE: Erkennt sowohl den veralteten Steam-Deck-Runner `wine-11.23-staging` (Wine-11.13+-RawInput-Bug)
+        als auch falsch bestückte Ordner (z. B. wine-12.0-rc2 in wine-11.12-staging), auch wenn sie
+        über ares35-local.json direkt ausgewählt wurden. Bei `auto_install=True` wird automatisch
+        `wine-11.12-staging` installiert bzw. verwendet (der alte 11.23-Ordner bleibt unangetastet).
+    EN: Detects both the legacy Steam Deck runner `wine-11.23-staging` (Wine 11.13+ RawInput bug)
+        and mismatched folders (e.g. wine-12.0-rc2 inside wine-11.12-staging), even when selected
+        directly via ares35-local.json. When `auto_install=True`, installs/uses `wine-11.12-staging`
+        automatically (leaving the old 11.23 folder untouched).
     """
+    if runner_path.parent.name == "bin" and KRON4EK_STEAMDECK_LEGACY_DIR_NAME.lower() in runner_path.parent.parent.name.lower():
+        new_dir = default_steamdeck_runner_dir()
+        new_bin = new_dir / "bin" / "wine"
+        if new_bin.is_file() and not _steamdeck_runner_mismatch_reason(new_dir):
+            print(
+                f"[Steam Deck] Switching from legacy {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} "
+                f"(RawInput/mouselook bug) to {new_bin}."
+            )
+            return new_bin
+        if auto_install:
+            print(
+                f"[Steam Deck] Legacy {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} detected "
+                "(Wine 11.13+ RawInput/mouselook bug) – installing "
+                f"{KRON4EK_STEAMDECK_ASSET_NAME} side-by-side into {new_dir}..."
+            )
+            try:
+                return install_kron4ek_wine_staging(target_dir=new_dir, force=False)
+            except Exception as exc:
+                print(
+                    f"Warning: Automatic Steam Deck runner switch failed ({exc}). "
+                    "Continuing with existing runner...",
+                    file=sys.stderr,
+                )
+                return runner_path
+        print(
+            f"[Steam Deck] WARNING: Legacy {KRON4EK_STEAMDECK_LEGACY_DIR_NAME} breaks mouselook under XWayland/Gamescope. "
+            f"Recommended: python3 ares35-linux.py install-runner ({KRON4EK_STEAMDECK_RUNNER_DIR_NAME})",
+            file=sys.stderr,
+        )
+        return runner_path
+
     if not _is_steamdeck_recommended_runner_path(runner_path):
         return runner_path
     bad_dir = runner_path.parent.parent
@@ -2243,6 +2279,23 @@ def is_steam_deck_gaming_mode(env: Optional[Mapping[str, str]] = None) -> bool:
     return bool(active_env.get("GAMESCOPE_WAYLAND_DISPLAY")) or str(active_env.get("STEAM_GAMEPADUI", "")).strip() == "1"
 
 
+def _steamdeck_x11_marker_is_current(marker_path: pathlib.Path) -> bool:
+    """
+    DE: Prüft, ob der Steam-Deck-X11-Marker bereits die aktuellen Werte
+        (UseTakeFocus=Y, GrabFullscreen=Y) enthält. Ältere Marker (N/N) lösen
+        einmalig eine automatische Migration aus.
+    EN: Checks whether the Steam Deck X11 marker already records the current values
+        (UseTakeFocus=Y, GrabFullscreen=Y). Older N/N markers trigger a one-time migration.
+    """
+    if not marker_path.is_file():
+        return False
+    try:
+        text = marker_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return "UseTakeFocus=Y" in text and "GrabFullscreen=Y" in text
+
+
 def ensure_steamdeck_x11_driver_reg(
     install_dir: pathlib.Path,
     prefix_dir: pathlib.Path,
@@ -2251,25 +2304,27 @@ def ensure_steamdeck_x11_driver_reg(
     env: Dict[str, str],
 ) -> bool:
     """
-    DE: Setzt auf dem Steam Deck UseTakeFocus="N" und GrabFullscreen="N" in der Wine-Registry,
-        um XWayland/KDE-Fokusprobleme zu beheben (idempotent per Marker-Datei).
+    DE: Setzt auf dem Steam Deck UseTakeFocus="Y" und GrabFullscreen="Y" in der Wine-Registry,
+        um Pointer-Lock/Mouselook im Desktop-Modus sowie die Re-Aktivierung nach Alt+Tab zu
+        ermöglichen (idempotent per Marker-Datei; migriert ältere N/N-Marker automatisch).
         Auf normalem Desktop-Linux wird nichts geändert.
-    EN: On Steam Deck, sets UseTakeFocus="N" and GrabFullscreen="N" in the Wine registry
-        to fix XWayland/KDE focus issues (idempotent via marker file).
+    EN: On Steam Deck, sets UseTakeFocus="Y" and GrabFullscreen="Y" in the Wine registry
+        to allow pointer-lock/mouselook in Desktop Mode and focus recovery after Alt+Tab
+        (idempotent via marker file; migrates older N/N markers automatically).
         No-op on regular Desktop Linux.
     """
     if not detect_steam_deck(env=env)[0]:
         return False
     marker = prefix_dir / ".ares35-steamdeck-x11-reg-installed"
-    if marker.is_file():
+    if _steamdeck_x11_marker_is_current(marker):
         return False
 
     reg_file = prefix_dir / "ares35-steamdeck-x11-driver.reg"
     reg_text = (
         "Windows Registry Editor Version 5.00\r\n\r\n"
         "[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n"
-        '"UseTakeFocus"="N"\r\n'
-        '"GrabFullscreen"="N"\r\n'
+        '"UseTakeFocus"="Y"\r\n'
+        '"GrabFullscreen"="Y"\r\n'
     )
     try:
         prefix_dir.mkdir(parents=True, exist_ok=True)
@@ -2283,8 +2338,8 @@ def ensure_steamdeck_x11_driver_reg(
         )
         proc.wait()
         if proc.returncode == 0:
-            marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
-            print("[Steam Deck] Applied Wine X11 Driver focus fix (UseTakeFocus=N, GrabFullscreen=N).")
+            marker.write_text("UseTakeFocus=Y\nGrabFullscreen=Y\n", encoding="utf-8")
+            print("[Steam Deck] Applied Wine X11 Driver fix (UseTakeFocus=Y, GrabFullscreen=Y).")
             return True
         print(f"[Steam Deck] Note: Wine X11 Driver registry import exited with code {proc.returncode}.")
     except Exception as exc:
@@ -3779,17 +3834,28 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
             os_release_path=fake_os_desktop,
         )
         assert mode_kp == "steamdeck-proton-no-explorer" and cmd_kp == [str(dummy_exe), "--app=Firefall"]
-        # Recommended Steam Deck runner (wine-11.23-staging) uses explorer /desktop in Desktop Mode
+        # Recommended Steam Deck runner (wine-11.12-staging) uses explorer /desktop in Desktop Mode
         cmd_st, mode_st = build_game_launch_cmd(
             dummy_exe,
             dummy_args,
-            pathlib.Path("/home/deck/.local/share/ares35-linux/runners/wine-11.23-staging/bin/wine"),
+            pathlib.Path("/home/deck/.local/share/ares35-linux/runners/wine-11.12-staging/bin/wine"),
             "wine",
             env={},
             dmi_dir=fake_dmi_lcd,
             os_release_path=fake_os_desktop,
         )
         assert mode_st == "steamdeck-desktop-explorer" and cmd_st[:2] == ["explorer", "/desktop=ARES35,1280x800"]
+
+        # X11 driver marker migration check (legacy N/N marker triggers refresh, Y/Y marker stays current)
+        x11_marker = td_path / ".ares35-steamdeck-x11-reg-installed"
+        x11_marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
+        assert _steamdeck_x11_marker_is_current(x11_marker) is False
+        x11_marker.write_text("UseTakeFocus=Y\nGrabFullscreen=Y\n", encoding="utf-8")
+        assert _steamdeck_x11_marker_is_current(x11_marker) is True
+        # Version boundary helper check for new recommended tag 11.12
+        assert _version_token_matches("wine-11.12 (Staging)", "11.12") is True
+        assert _version_token_matches("wine-11.120 (Staging)", "11.12") is False
+        assert _version_token_matches("wine-11.23 (Staging)", "11.12") is False
 
         # DX9 native shader DLL & WINEDLLOVERRIDES checks (offline, synthetic prefixes)
         assert _winedlloverrides_has_native("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43") is True
