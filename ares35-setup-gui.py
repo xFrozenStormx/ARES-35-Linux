@@ -493,12 +493,27 @@ class SetupController:
         return self.launcher_mod.detect_runners()
 
     def default_runner_install_target(self) -> pathlib.Path:
-        detect_fn = getattr(self.launcher_mod, "detect_steam_deck", None)
-        if callable(detect_fn) and detect_fn()[0]:
+        detect_deck = getattr(self.launcher_mod, "detect_steam_deck", None)
+        detect_cosmic = getattr(self.launcher_mod, "detect_cosmic_wayland", None)
+        if (callable(detect_deck) and detect_deck()[0]) or (callable(detect_cosmic) and detect_cosmic()[0]):
             deck_dir_fn = getattr(self.launcher_mod, "default_steamdeck_runner_dir", None)
             if callable(deck_dir_fn):
                 return deck_dir_fn()
         return self.launcher_mod.default_kron4ek_runner_dir()
+
+    def _platform_recommendations(self) -> List[str]:
+        hints: List[str] = []
+        gs_fn = getattr(self.launcher_mod, "check_gamescope_recommendation", None)
+        if callable(gs_fn):
+            gs_msg = gs_fn()
+            if gs_msg:
+                hints.append(str(gs_msg))
+        aud_fn = getattr(self.launcher_mod, "check_32bit_audio_libs", None)
+        if callable(aud_fn):
+            aud_msg = aud_fn()
+            if aud_msg:
+                hints.append(str(aud_msg))
+        return hints
 
     def inspect_hardware(self, install_dir: pathlib.Path, prefix_dir: Optional[pathlib.Path] = None) -> Dict[str, object]:
         gpus = self.hw_mod.detect_gpus()
@@ -514,6 +529,7 @@ class SetupController:
             "icd": icd,
             "dxvk_present": dxvk_present,
             "prefix_dir": p_dir,
+            "platform_hints": self._platform_recommendations(),
         }
 
     def _run_captured(self, emit_log: Callable[[str], None], fn: Callable[[], object]) -> object:
@@ -564,6 +580,7 @@ class SetupController:
                 mode=effective_mode,
                 all_gpus=gpus,
             )
+            notes.extend(self._platform_recommendations())
             eff_launcher = ps1_path
             if eff_launcher is None and isinstance(existing.get("launcher"), str) and existing["launcher"]:
                 eff_launcher = pathlib.Path(str(existing["launcher"]))
@@ -712,7 +729,7 @@ class SetupController:
         DE: Gibt die aktuell installierte ARES-35-Linux-Skriptversion zurück.
         EN: Return the currently installed ARES-35 Linux script version.
         """
-        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.11"))
+        return str(getattr(self.launcher_mod, "SCRIPT_VERSION", "1.5.12"))
 
     def check_script_update(self) -> Dict[str, object]:
         """
@@ -1285,6 +1302,12 @@ def run_gtk4_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -
             else:
                 self.hw_vk_v.set_text(i18n.t("hw_none"))
             self.hw_dxvk_v.set_text(i18n.t("hw_dxvk_yes") if info["dxvk_present"] else i18n.t("hw_dxvk_no"))
+            hints = info.get("platform_hints") or []
+            if hints and not getattr(self, "_platform_hints_shown", False):
+                self._platform_hints_shown = True
+                for h in hints:
+                    self._append_log(str(h))
+                self.log_expander.set_expanded(True)
 
         def _append_log(self, line: str) -> None:
             end_iter = self.log_buf.get_end_iter()
@@ -1966,6 +1989,11 @@ def run_tk_gui(ctrl: SetupController, i18n: I18n, initial_dir: pathlib.Path) -> 
         else:
             hw_vk_v.configure(text=i18n.t("hw_none"))
         hw_dxvk_v.configure(text=i18n.t("hw_dxvk_yes") if info["dxvk_present"] else i18n.t("hw_dxvk_no"))
+        hints = info.get("platform_hints") or []
+        if hints and not state.get("platform_hints_shown"):
+            state["platform_hints_shown"] = True
+            for h in hints:
+                append_log(str(h))
 
     def _toggle_invite() -> None:
         is_open = not bool(state["invite_open"])

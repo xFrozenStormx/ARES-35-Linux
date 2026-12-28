@@ -1,4 +1,4 @@
-# ARES-35 Linux – Community-Status-Report (`v1.5.11`)
+# ARES-35 Linux – Community-Status-Report (`v1.5.12`)
 
 **Stand:** 28.12.2026 | **Projekt:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
@@ -21,12 +21,13 @@
 
 ---
 
-## 2. Zusammenfassung der letzten Releases (`v1.5.4` – `v1.5.11`)
+## 2. Zusammenfassung der letzten Releases (`v1.5.4` – `v1.5.12`)
 
+- **`v1.5.12` – Proaktive `gamescope`- & 32-Bit-Audio-Empfehlung schon im Setup**
+  - `check_gamescope_recommendation()` & `check_32bit_audio_libs()` erscheinen jetzt bereits beim Öffnen der Setup-GUI (GTK 4 / Tkinter), bei `configure-hardware` und bei `install` – nicht erst beim Spielstart.
+  - `SetupController.default_runner_install_target()` zeigt unter COSMIC Wayland (Pop!_OS) konsistent `wine-11.23-staging` an.
 - **`v1.5.11` – Automatische COSMIC-/Pop!_OS-Erkennung, `--gamescope` & 32-Bit-Audio-Check**
-  - **Auto-Gamescope unter COSMIC Wayland (`detect_cosmic_wayland()`, `should_use_gamescope()`):** Kapselt `FirefallClient.exe` automatisch in `gamescope` mit der primären Monitor-Auflösung (`xrandr`, sonst `1920x1080`; opt-in überall per `--gamescope`, abschaltbar mit `--no-gamescope` / `ARES35_GAMESCOPE=0`, Auflösung per `ARES35_GAMESCOPE_RES`). Kein doppeltes Nesting bei bereits aktivem Gamescope.
-  - **X11-Fokus-Fix & Runner:** Setzt `UseTakeFocus="N"` / `GrabFullscreen="N"` automatisch unter COSMIC Wayland; Neuinstallationen wählen direkt `wine-11.23-staging`.
-  - **32-Bit-Audio-Check (`check_32bit_audio_libs()`):** Freundlicher DE/EN-Hinweis auf `sudo apt install libpulse0:i386 libasound2-plugins:i386`, falls unter Pop!_OS/Ubuntu/Debian 32-Bit-Audio fehlt.
+  - Auto-Gamescope (`xrandr`-Auflösung; `--gamescope` / `--no-gamescope` / `ARES35_GAMESCOPE_RES`), X11-Fokus-Fix `N/N` unter COSMIC Wayland, `wine-11.23-staging` für Neuinstallationen & 32-Bit-Audio-Check (`libpulse0:i386 libasound2-plugins:i386`).
 - **`v1.5.10` – Fix für geteilte AMD-PCI-Namen (`RX 7700 XT / 7800 XT` → `DXVK: No adapters found`)**
   - Nutzt `vulkaninfo --summary` für den exakten Modellnamen (`RX 7800`) und fällt bei mehreren `/`-Modellen neben einer iGPU sicher auf `"Radeon RX"` zurück.
 - **`v1.5.9` – Arch/KDE-Wayland-Fokus-Fix, `libXi.so.6`-Check, `--staging` & Benutzernamen-Warnung**
@@ -46,4 +47,4 @@
 - **Dokumentation:** Ausführliche Schritt-für-Schritt-Anleitung mit echten GUI-Screenshots & Fehlerbaum siehe [`SETUP-GUIDE-DE.md`](SETUP-GUIDE-DE.md) / `ARES35-Linux-Setup-Guide-DE.pdf`.
 
 > [!TIP]
-> **Update auf `v1.5.11`:** In der Setup-GUI auf **„Updates prüfen“** klicken oder im Terminal `python3 ares35-linux.py self-update` ausführen. Spieldateien, Prefix, `ares35-local.json` und Mods bleiben unangetastet.
+> **Update auf `v1.5.12`:** In der Setup-GUI auf **„Updates prüfen“** klicken oder im Terminal `python3 ares35-linux.py self-update` ausführen. Spieldateien, Prefix, `ares35-local.json` und Mods bleiben unangetastet.

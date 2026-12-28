@@ -1,13 +1,13 @@
-# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.11`)
+# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.12`)
 
 Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und dem verifizierten Steam-Deck-Setup.
 
 > [!NOTE]
 > Die englische Version findest du in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md).  
 > Alle Befehle und Screenshots sind ohne persönliche Pfade oder E-Mail-Adressen erstellt.  
-> **Aktueller Stand:** Release **`v1.5.11`** (28.12.2026) – inkl. automatischer COSMIC-/Pop!_OS-Erkennung (`gamescope`, Fokus-Fix `N/N`, `wine-11.23-staging`, 32-Bit-Audio-Check), AMD-PCI-Filter-Fix (`v1.5.10`) & Arch/KDE-Wayland-Fix (`v1.5.9`).
+> **Aktueller Stand:** Release **`v1.5.12`** (28.12.2026) – inkl. proaktiver `gamescope`- & 32-Bit-Audio-Empfehlungen im Setup, automatischer COSMIC-/Pop!_OS-Erkennung (`v1.5.11`), AMD-PCI-Filter-Fix (`v1.5.10`) & Arch/KDE-Wayland-Fix (`v1.5.9`).
 
-### Aktueller Community-Status (`v1.5.11`, Stand: 28.12.2026)
+### Aktueller Community-Status (`v1.5.12`, Stand: 28.12.2026)
 
 | Distribution / Plattform | Status | Hinweis |
 |---|---|---|

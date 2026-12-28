@@ -1,4 +1,4 @@
-# ARES-35 Linux – Community Status Report (`v1.5.11`)
+# ARES-35 Linux – Community Status Report (`v1.5.12`)
 
 **Date:** 2026-12-28 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
@@ -21,12 +21,13 @@
 
 ---
 
-## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.11`)
+## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.12`)
 
+- **`v1.5.12` – Proactive `gamescope` & 32-Bit Audio Recommendations During Setup**
+  - `check_gamescope_recommendation()` & `check_32bit_audio_libs()` now appear proactively when opening the Setup GUI (GTK 4 / Tkinter), during `configure-hardware`, and during `install` – not only at game launch.
+  - `SetupController.default_runner_install_target()` consistently targets `wine-11.23-staging` on COSMIC Wayland (Pop!_OS).
 - **`v1.5.11` – Automatic COSMIC / Pop!_OS Detection, `--gamescope` & 32-Bit Audio Check**
-  - **Auto-Gamescope on COSMIC Wayland (`detect_cosmic_wayland()`, `should_use_gamescope()`):** Automatically wraps `FirefallClient.exe` in `gamescope` using primary monitor resolution (`xrandr`, else `1920x1080`; opt-in anywhere via `--gamescope`, disable with `--no-gamescope` / `ARES35_GAMESCOPE=0`, override via `ARES35_GAMESCOPE_RES`). Never nests when already inside Gamescope.
-  - **X11 focus fix & runner:** Applies `UseTakeFocus="N"` / `GrabFullscreen="N"` automatically on COSMIC Wayland; fresh installs pick `wine-11.23-staging`.
-  - **32-bit audio check (`check_32bit_audio_libs()`):** Friendly DE/EN hint to install `libpulse0:i386 libasound2-plugins:i386` if missing on Pop!_OS/Ubuntu/Debian.
+  - Auto-Gamescope (`xrandr` resolution; `--gamescope` / `--no-gamescope` / `ARES35_GAMESCOPE_RES`), X11 focus fix `N/N` on COSMIC Wayland, `wine-11.23-staging` for fresh installs & 32-bit audio check (`libpulse0:i386 libasound2-plugins:i386`).
 - **`v1.5.10` – Fix for Shared AMD PCI Names (`RX 7700 XT / 7800 XT` → `DXVK: No adapters found`)**
   - Uses `vulkaninfo --summary` for the exact model name (`RX 7800`), falling back safely to `"Radeon RX"` on multi-model `/` strings alongside an iGPU.
 - **`v1.5.9` – Arch/KDE Wayland Focus Fix, `libXi.so.6` Check, `--staging` & Username Warning**
@@ -46,4 +47,4 @@
 - **Full Documentation:** Step-by-step guide with real GUI screenshots & troubleshooting flowchart in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md) / `ARES35-Linux-Setup-Guide-EN.pdf`.
 
 > [!TIP]
-> **Update to `v1.5.11`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.
+> **Update to `v1.5.12`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.

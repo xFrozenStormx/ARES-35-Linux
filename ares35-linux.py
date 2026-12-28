@@ -111,7 +111,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.11"
+SCRIPT_VERSION = "1.5.12"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -2087,6 +2087,12 @@ def run_hardware_and_dxvk_setup(
         mode=effective_mode,
         all_gpus=gpus,
     )
+    gs_rec = check_gamescope_recommendation()
+    if gs_rec:
+        notes.append(gs_rec)
+    audio_rec = check_32bit_audio_libs()
+    if audio_rec:
+        notes.append(audio_rec)
     new_cfg = hw_mod.merge_local_json(
         existing=existing,
         launcher_path=ps1_path,
@@ -2409,6 +2415,33 @@ def _gamescope_install_hint(os_release_path: Optional[pathlib.Path] = None) -> s
     if distro_id in ("fedora", "bazzite", "nobara") or "fedora" in distro_like:
         return "sudo dnf install gamescope"
     return "Install gamescope (Pop!_OS/Ubuntu/Debian: sudo apt install gamescope | Arch: sudo pacman -S gamescope | Fedora: sudo dnf install gamescope)"
+
+
+def check_gamescope_recommendation(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    os_release_path: Optional[pathlib.Path] = None,
+    gamescope_path: Optional[str] = None,
+) -> Optional[str]:
+    """
+    DE: Gibt eine klare DE/EN-Empfehlung zur Installation von `gamescope` zurück,
+        sobald es auf diesem System empfohlen wird (z. B. COSMIC Wayland / Pop!_OS
+        oder ARES35_GAMESCOPE=1), aber noch nicht installiert ist.
+    EN: Returns a clear DE/EN recommendation to install `gamescope` when it is
+        recommended on this system (e.g. COSMIC Wayland / Pop!_OS or ARES35_GAMESCOPE=1)
+        but not installed yet.
+    """
+    use_gs, reason = should_use_gamescope(env=env)
+    if not use_gs:
+        return None
+    gs_bin = shutil.which("gamescope") if gamescope_path is None else gamescope_path
+    if gs_bin:
+        return None
+    hint = _gamescope_install_hint(os_release_path=os_release_path)
+    return (
+        f"[Gamescope] RECOMMENDED / EMPFOHLEN ({reason}): gamescope is not installed yet. "
+        f"Install it to avoid click/scroll issues under Wayland/COSMIC (especially multi-monitor): {hint}"
+    )
 
 
 def check_32bit_audio_libs(
@@ -3022,10 +3055,9 @@ def run_in_prefix(
             print(f"[Gamescope] Wrapping game launch at {w}x{h} (disable with --no-gamescope or ARES35_GAMESCOPE=0).")
             full_cmd = [gs_bin, "-w", str(w), "-h", str(h), "-W", str(w), "-H", str(h), "--"] + full_cmd
         else:
-            print(
-                f"[Gamescope] NOTE / HINWEIS: gamescope is not installed – launching directly. "
-                f"For multi-monitor click/scroll fixes under COSMIC/Wayland, run: {_gamescope_install_hint()}"
-            )
+            gs_rec = check_gamescope_recommendation(env=env, gamescope_path="")
+            if gs_rec:
+                print(gs_rec)
     if log_file is not None:
         fh = open(log_file, "wb")
         proc = subprocess.Popen(full_cmd, cwd=str(cwd), env=env, stdout=fh, stderr=subprocess.STDOUT)
@@ -4348,6 +4380,22 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         assert "apt install gamescope" in _gamescope_install_hint(os_release_path=fake_os_pop)
         assert "pacman -S gamescope" in _gamescope_install_hint(os_release_path=fake_os_arch)
         assert "dnf install gamescope" in _gamescope_install_hint(os_release_path=fake_os_fedora)
+        gs_hint_cosmic = check_gamescope_recommendation(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "COSMIC"},
+            os_release_path=fake_os_pop,
+            gamescope_path="",
+        )
+        assert gs_hint_cosmic is not None and "sudo apt install gamescope" in gs_hint_cosmic
+        assert check_gamescope_recommendation(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "COSMIC"},
+            os_release_path=fake_os_pop,
+            gamescope_path="/usr/bin/gamescope",
+        ) is None
+        assert check_gamescope_recommendation(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "GNOME"},
+            os_release_path=fake_os_pop,
+            gamescope_path="",
+        ) is None
 
         # Multi-model AMD PCI string filter check (e.g. Navi 32 [Radeon RX 7700 XT / 7800 XT] + Raphael)
         import importlib.util
