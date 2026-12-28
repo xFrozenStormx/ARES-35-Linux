@@ -1,9 +1,9 @@
-# ARES-35 Linux – Community Status Report (`v1.5.6`)
+# ARES-35 Linux – Community Status Report (`v1.5.8`)
 
-**Date:** 2026-12-26 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
+**Date:** 2026-12-28 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
 > [!NOTE]
-> Short overview of currently tested Linux distributions, recent hotfixes (`v1.5.4`–`v1.5.6`), and open testing items.
+> Short overview of currently tested Linux distributions, recent hotfixes (`v1.5.4`–`v1.5.8` incl. `main` @ `e39e2ee`), and open testing items.
 
 ---
 
@@ -15,30 +15,35 @@
 | **Debian** | ✅ Working | Confirmed running by community members; **`v1.5.6`** detects `libvulkan_radeon.so` / `libvulkan_intel.so` in `/usr/lib/i386-linux-gnu/`. |
 | **Bazzite** | ✅ Working | Confirmed running by community members (desktop & hybrid GPUs, `Wine-Proton (Kron4ek) Latest` + `DXVK v2.6.2`). |
 | **Fedora** | ✅ Working | Confirmed running by community members. |
-| **SteamOS (Steam Deck)** | 🟡 In Progress | Launch, login, movement & firing work with **`v1.5.5+`** (using `ARES35_STEAMDECK_DESKTOP=0` + Borderless). **Still open:** camera look (mouse/joystick) & Alt+Tab input freeze → testing `wine-11.12-staging` + `GrabFullscreen="Y"` / `UseTakeFocus="Y"`. |
-| **Pop!_OS** | 🟡 In Progress | Under investigation – including potential tests around **Vulkan drivers, hybrid GPU switching, and Wayland / COSMIC**. |
+| **SteamOS (Steam Deck)** | ✅ Working | Confirmed working in **Gaming Mode @ `60 FPS`** (DXVK `v2.6.2`). **`v1.5.8`** includes `wine-11.23-staging`, 32-bit `libXi.so.6` (`XInput2 2.2` / Raw Input for camera look), `gamescope-explorer`, `[focus-helper]` (`STEAM + X`), forced `d3d9=n`, and `UseTakeFocus="N"` / `GrabFullscreen="N"`. |
+| **Pop!_OS** | 🟡 In Progress | **Current focus** – testing around **Vulkan drivers, hybrid GPU switching, and Wayland / COSMIC** (incl. `100%` scaling, `UseTakeFocus="N"`, Virtual Desktop & `gamescope`). |
 
 ---
 
-## 2. Summary of Recent Hotfixes (`v1.5.4` – `v1.5.6`)
+## 2. Summary of Recent Releases & Hotfixes (`v1.5.4` – `v1.5.8` + `main`)
 
-- **`v1.5.4` – Laptop GPU Filter, `VK_DRIVER_FILES` & Steam Deck Runner Auto-Repair**
-  - AMD laptop GPUs with suffixes (e.g. `RX 6600M`, `RX 6700S`, `RX 6850M XT`, `RX 7600XT`) now receive a specific `DXVK_FILTER_DEVICE_NAME` (prevents `Failed to initialize redhanded (error=0xd9172371)` caused by picking the wrong GPU).
-  - Sets modern `VK_DRIVER_FILES` alongside legacy `VK_ICD_FILENAMES`, and lets saved GPU/Vulkan values in `ares35-local.json` override stale shell env vars.
-  - Detects and automatically replaces mistakenly installed `-rc` builds on Steam Deck (e.g. `wine-12.0-rc2` inside `wine-11.23-staging`) using both metadata and `wine --version` checks.
-- **`v1.5.5` – Pre-Launch Native DX9 Shader DLL Check (`d3dcompiler_43`, `d3dx9`)**
-  - Verifies genuine native Windows PE DLLs (`MZ` header) in the 32-bit prefix before launch and attempts automatic repair via `winetricks`/Protontricks (fixes Dumptruck/OOM crashes caused by Wine's builtin `vkd3d-shader`).
-  - Fixes `WINEDLLOVERRIDES` (`d3dcompiler_43=n,b`) respecting Wine's precedence (`WINEDLLOVERRIDES` > `user.reg`).
-- **`v1.5.6` – Debian/Ubuntu Multiarch 32-Bit Vulkan ICDs (AMD & Intel)**
-  - Recognizes single ICD JSON files with bare filenames (`"library_path": "libvulkan_radeon.so"`, etc.) for **AMD, Intel, and NVIDIA** (previously NVIDIA only), checking `/usr/lib/i386-linux-gnu`, `/lib/i386-linux-gnu`, `/usr/lib32`, and `/lib32`.
+- **`v1.5.8` – Verified Steam Deck Gaming Mode Fix**
+  - **Root cause of dead camera look on SteamOS:** `/usr/lib32/libXi.so.6` is missing. `ensure_steamdeck_libxi32()` copies 32-bit `libXi.so.6*` from `SteamLinuxRuntime_4` (or `SteamLinuxRuntime*`) into `~/.local/share/ares35-linux/lib32/` and sets `LD_LIBRARY_PATH` → `XInput2 2.2 available`, full camera look (right trackpad & right stick) @ `60 FPS`.
+  - **Gaming Mode (`gamescope-explorer`):** Runs `explorer /desktop=ARES35,1280x800` with `ENABLE_GAMESCOPE_WSI=0` / `DISABLE_GAMESCOPE_WSI=1` and `rd.videoMode "3"`, paired with `_start_steamdeck_focus_helper()` (`xdotool windowfocus` onto the Firefall window for `STEAM + X`).
+  - **Whitescreen fix:** Forces saved `d3d9=n` even when Steam pre-populates `WINEDLLOVERRIDES`.
+  - **Restored proven defaults:** Default runner back to **`wine-11.23-staging`**, X11 Driver registry back to **`UseTakeFocus="N"` & `GrabFullscreen="N"`** (auto-migrates `v1.5.7` setups).
+- **`v1.5.7` *(superseded by `v1.5.8`)* – Experimental Test (`wine-11.12-staging`, `Y/Y`)**
+  - Caused missing keyboard input / unclickable UI on real Steam Deck hardware; automatically migrated back in `v1.5.8`.
+- **`v1.5.4` – `v1.5.6` – Desktop GPU, Shader & Multiarch Fixes**
+  - **`v1.5.4`:** Specific `DXVK_FILTER_DEVICE_NAME` for AMD laptop GPUs (`RX 6600M`, `RX 6700S`, `RX 6850M XT`, `RX 7600XT`), `VK_DRIVER_FILES` alongside `VK_ICD_FILENAMES`, auto-repair for accidental `-rc` builds on Steam Deck.
+  - **`v1.5.5`:** Pre-launch check & auto-repair for native DX9 shader DLLs (`d3dcompiler_43`, `d3dx9`) incl. `WINEDLLOVERRIDES` precedence.
+  - **`v1.5.6`:** Multiarch 32-bit Vulkan ICD detection (bare filenames like `libvulkan_radeon.so`) for **AMD, Intel, and NVIDIA** on Debian/Ubuntu.
+- **Current `main` Hotfix (`e39e2ee`, not yet tagged):**
+  - Bilingual non-blocking DE/EN warning when username/login contains digits or special characters (`ares35-linux.py` CLI `invite`, `ares35-setup-gui.py` GTK 4 / Tkinter / `--web`), since these can currently cause server issues.
 
 ---
 
 ## 3. Next Steps & Community Feedback
 
-- **SteamOS (Steam Deck):** Complete live testing of Kron4ek **`wine-11.12-staging`** (pre-Wine-11.13 RawInput refactor) with `GrabFullscreen="Y"` and `UseTakeFocus="Y"` in Desktop Mode & Gaming Mode, then update defaults in `ares35-linux.py`.
-- **Pop!_OS:** Gather feedback and logs covering Vulkan detection, hybrid GPU behavior, and Wayland/COSMIC.
+- **Pop!_OS (current focus):** Gather feedback and logs covering Vulkan detection, hybrid GPU behavior, and Wayland/COSMIC (`100%` scaling, `UseTakeFocus="N"`, `winecfg` Virtual Desktop, `gamescope`).
+- **SteamOS (Steam Deck):** Confirmed working in Gaming Mode – optional quick re-check in Desktop Mode with `libXi.so.6`, plus back buttons / Steam Cloud persistence.
+- **Release planning:** Optionally tag `e39e2ee` (username warning) as `v1.5.9`.
 - **Full Documentation:** Step-by-step guide with real GUI screenshots & troubleshooting flowchart in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md) / `ARES35-Linux-Setup-Guide-EN.pdf`.
 
 > [!TIP]
-> **Update to `v1.5.6`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.
+> **Update to `v1.5.8`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.

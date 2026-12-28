@@ -1,12 +1,13 @@
-# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.6`)
+# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.8`)
 
-Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und Steam-Deck-Workarounds.
+Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und dem verifizierten Steam-Deck-Setup (`v1.5.8`).
 
 > [!NOTE]
 > Die englische Version findest du in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md).  
-> Alle Befehle und Screenshots sind ohne persönliche Pfade oder E-Mail-Adressen erstellt.
+> Alle Befehle und Screenshots sind ohne persönliche Pfade oder E-Mail-Adressen erstellt.  
+> **Aktueller Stand:** Release **`v1.5.8`** (27.12.2026) | `main` @ `e39e2ee` (inkl. DE/EN-Warnung bei Zahlen/Sonderzeichen im Benutzernamen).
 
-### Aktueller Community-Status (`v1.5.6`)
+### Aktueller Community-Status (`v1.5.8`, Stand: 28.12.2026)
 
 | Distribution / Plattform | Status | Hinweis |
 |---|---|---|
@@ -14,8 +15,8 @@ Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35
 | **Debian** | ✅ Funktioniert | Community-bestätigt (Multiarch 32-Bit Vulkan-Fix ab `v1.5.6`) |
 | **Bazzite** | ✅ Funktioniert | Community-bestätigt (AMD/NVIDIA/Hybrid-Setup, DXVK `v2.6.2`) |
 | **Fedora** | ✅ Funktioniert | Community-bestätigt |
-| **SteamOS (Steam Deck)** | 🟡 In Arbeit | Login, Laufen & Feuern laufen; Umschauen (Maus/Joystick) & Alt+Tab in Prüfung (`wine-11.12-staging`, `GrabFullscreen`/`UseTakeFocus=Y`) |
-| **Pop!_OS** | 🟡 In Arbeit | In Prüfung (u. a. mögliche Vulkan-/Hybrid-GPU-/Wayland-/COSMIC-Tests) |
+| **SteamOS (Steam Deck)** | ✅ Funktioniert | Bestätigt im Gaming Mode @ `60 FPS` (`v1.5.8`: `wine-11.23-staging`, 32-Bit-`libXi.so.6`, `gamescope-explorer`, `[focus-helper]`, `d3d9=n`) |
+| **Pop!_OS** | 🟡 In Arbeit | **Aktueller Fokus** (Vulkan-/Hybrid-GPU-/Wayland-/COSMIC-Tests, u. a. Skalierung `100 %`, `UseTakeFocus="N"`, Virtual Desktop & `gamescope`) |
 
 *(Kompakter 1–2-Seiten-Report für Discord: [`STATUS-REPORT-DE.md`](STATUS-REPORT-DE.md) / `ARES35-Linux-Status-Report-DE.pdf`.)*
 
@@ -36,7 +37,7 @@ flowchart TD
     H --> I{"Startmodus"}
     I -->|"Desktop-Linux"| J["WebKitGTK-Launcher -> FirefallClient.exe"]
     I -->|"Steam Deck (Desktop Mode)"| K["Browser-App-Mode -> explorer /desktop=ARES35,1280x800"]
-    I -->|"Steam Deck (Gaming Mode)"| L["Direkt in Steams nativem Gamescope (1280x800)"]
+    I -->|"Steam Deck (Gaming Mode)"| L["gamescope-explorer (1280x800) + libXi.so.6 + focus-helper"]
 ```
 
 ### Schnellstart
@@ -65,7 +66,7 @@ Auf **Desktop-Linux** öffnet sich die native GTK-4-Oberfläche (mit Tkinter-Fal
 
 Die **6 Bereiche** im Überblick:
 1. **Ordner & Launcher-Paket:** Spielordner (~12 GB, **Warnung bei Pfadlänge > 45 Zeichen**) und `ARES35-Launcher.ps1` wählen.
-2. **ARES-35 Account (optional / für Download & Update):** Login für Download/Patching; das Passwort wird **niemals gespeichert**. Im zugeklappten Bereich lässt sich bei Bedarf direkt ein Invite-Code einlösen.
+2. **ARES-35 Account (optional / für Download & Update):** Login für Download/Patching; das Passwort wird **niemals gespeichert**. Im zugeklappten Bereich lässt sich bei Bedarf direkt ein Invite-Code einlösen. *(Ab `main` @ `e39e2ee`: nicht-blockierende DE/EN-Warnung, falls Benutzername/Login Zahlen oder Sonderzeichen enthält.)*
 3. **Wine-Runner (32-Bit-fähig):** Automatische Auswahl & Installation (Desktop: `Wine-Proton (Kron4ek) Latest`; Steam Deck: `Kron4ek wine-11.23-staging`, non-Proton, **ohne `wow64`**).
 4. **Grafik, Hardware & DXVK v2.6.2:** Automatische GPU-/Vulkan-Erkennung inkl. Modus-Wahl (`DXVK` vs. `WineD3D`) und optionalem `DXVK_HUD`.
 5. **Verknüpfung (`.desktop`):** Erstellt Desktop- und Anwendungsmenü-Starter.
@@ -92,7 +93,7 @@ Auf Desktop-Linux öffnet sich der originale ARES-35-Launcher in **WebKitGTK 6.0
 
 ---
 
-## 3. Desktop-Linux: Hardware, Vulkan & DXVK (`v1.5.6`)
+## 3. Desktop-Linux: Hardware, Vulkan & DXVK (`v1.5.8`)
 
 Der Konfigurator (`ares35-configure-hardware.py`) läuft bei `install` automatisch mit – oder einzeln über:
 ```bash
@@ -112,18 +113,20 @@ python3 ares35-linux.py configure-hardware --dir ~/ARES35-Online
 
 ---
 
-## 4. Steam Deck / SteamOS: Besonderheiten & Workarounds
+## 4. Steam Deck / SteamOS: Besonderheiten & verifiziertes Setup (`v1.5.8`)
 
 `ares35-linux.py` erkennt das Steam Deck automatisch (`dmi:Valve/Jupiter` / SteamOS) und schaltet nur dort die Steam-Deck-Logik ein – Desktop-Linux bleibt davon unberührt.
 
-### Automatisches Standard-Setup (`v1.5.6`)
-- **Runner:** Kron4ek **`wine-11.23-staging`** (reines 32-Bit-fähiges Wine Staging **ohne** Proton-Patches und **ohne** `wow64`). Seit `v1.5.4` werden versehentlich installierte `-rc`-Builds (wie `wine-12.0-rc2` aus `v1.5.2`) automatisch erkannt und ersetzt.
+### Automatisches Standard-Setup (`v1.5.8`)
+- **Runner:** Kron4ek **`wine-11.23-staging`** (reines 32-Bit-fähiges Wine Staging **ohne** Proton-Patches und **ohne** `wow64`). Seit `v1.5.4` werden versehentlich installierte `-rc`-Builds (wie `wine-12.0-rc2` aus `v1.5.2`) automatisch erkannt und ersetzt; seit **`v1.5.8`** wird auch der fehlerhaft getestete `wine-11.12-staging` aus `v1.5.7` automatisch zurück auf `wine-11.23-staging` migriert.
+- **32-Bit `libXi.so.6` (Pflicht für Kamera/Umschauen):** Auf SteamOS fehlt `/usr/lib32/libXi.so.6`. Seit **`v1.5.8`** kopiert `ensure_steamdeck_libxi32()` die 32-Bit-Bibliothek automatisch aus `SteamLinuxRuntime_4` (bzw. `SteamLinuxRuntime*`) nach `~/.local/share/ares35-linux/lib32/` und setzt `LD_LIBRARY_PATH` → `XInput2 2.2 available`, volle Kamerasteuerung (rechtes Trackpad & rechter Stick) @ `60 FPS`.
 - **`winetricks` auf read-only SteamOS:** Nutzt automatisch das **Protontricks-Flatpak** (`com.github.Matoking.protontricks`), da es `winetricks` + `cabextract` mitbringt.
 - **Launcher-UI:** Da `WebKitGTK 6.0` auf SteamOS meist fehlt, startet automatisch der **Browser-App-Mode** (z. B. Firefox Flatpak).
 - **Startmodus-Umschaltung:**
-  - **Desktop Mode:** `explorer /desktop=ARES35,1280x800` (umgeht das gedrehte XWayland-EDID `800x1280` und verschachteltes Gamescope/`libei`). Abschaltbar per `ARES35_STEAMDECK_DESKTOP=0`.
-  - **Gaming Mode:** Direkter Start in Steams nativem **Gamescope** (`1280x800`, kein doppeltes Nesting).
+  - **Desktop Mode (`desktop-explorer`):** `explorer /desktop=ARES35,1280x800` (umgeht das gedrehte XWayland-EDID `800x1280` und verschachteltes Gamescope/`libei`). Abschaltbar per `ARES35_STEAMDECK_DESKTOP=0`.
+  - **Gaming Mode (`gamescope-explorer`, seit `v1.5.8`):** `explorer /desktop=ARES35,1280x800` mit `ENABLE_GAMESCOPE_WSI=0` / `DISABLE_GAMESCOPE_WSI=1` und `rd.videoMode "3"`, gepaart mit `_start_steamdeck_focus_helper()` (`xdotool windowfocus` auf das Firefall-Fenster für `STEAM + X`) sowie erzwungenem `d3d9=n` (auch wenn Steam `WINEDLLOVERRIDES` vorab setzt).
   - **Wine-Proton-Schutz:** Falls auf dem Steam Deck `Wine-Proton (Kron4ek)` gewählt ist, wird der `explorer /desktop`-Wrapper automatisch übersprungen und eine Warnung ausgegeben.
+- **X11-Driver-Registry (`v1.5.8`):** Setzt **`UseTakeFocus="N"`** und **`GrabFullscreen="N"`** (migriert ältere `Y/Y`-Marker aus `v1.5.7` einmalig automatisch zurück auf `N/N`).
 - **Empfohlene KWin-Konfiguration (Desktop Mode):**
   - **Bildschirmtastatur (`STEAM + X`):** In `~/.config/kwinrc` unter `[Xwayland]` den Eintrag `XwaylandEisNoPrompt=true` ergänzen (Vorlage: `steamdeck/configs/kwinrc-xwayland.snippet.ini`), dann `qdbus6 org.kde.KWin /KWin reconfigure`.
   - **Sauberes `1280x800`-Fenster:** Optionale Fensterregel aus `steamdeck/configs/kwinrulesrc` nutzen.
@@ -141,7 +144,7 @@ flowchart TD
     Q1 -->|"Failed to initialize redhanded (0xd9172371)"| F3["Falsche GPU auf Hybrid-Laptop: v1.5.4+ configure-hardware ausführen & DXVK_FILTER_DEVICE_NAME prüfen"]
     Q1 -->|"32-bit Vulkan not found (Debian/Ubuntu AMD/Intel)"| F4["v1.5.6+ nutzen (Multiarch Bare-Lib-Erkennung) & libvulkan_*.so unter i386-linux-gnu prüfen"]
     Q1 -->|"Kurzes 'Please wait' beim Login"| F5["server.cer / CA-Bundle prüfen, einmal neu starten oder --debug Log aufnehmen"]
-    Q1 -->|"Kein Umschauen / Alt+Tab friert Eingaben ein (Steam Deck)"| F6["Im Spiel Borderless aktivieren; siehe 'Experimentell / In Prüfung' unten (wine-11.12-staging + GrabFullscreen/UseTakeFocus=Y)"]
+    Q1 -->|"Kein Umschauen / Whitescreen / STEAM+X (Steam Deck)"| F6["Auf v1.5.8+ aktualisieren: libXi.so.6, gamescope-explorer, focus-helper & d3d9=n (siehe Abschnitt 6)"]
 ```
 
 ### Häufige Fehler im Detail
@@ -154,50 +157,41 @@ flowchart TD
 | **Steam Deck: Blauer leerer Wine-Desktop** | `Wine-Proton (Kron4ek)` wurde in `explorer /desktop` gestartet. | Auf `Kron4ek wine-11.23-staging` wechseln (`python3 ares35-linux.py install-runner`). |
 | **Steam Deck: `X Error: BadWindow (X_CreateWindow)`** | **Fall 1 (`v1.5.2`):** `wine-12.0-rc2-staging` wurde fälschlich in den Ordner `wine-11.23-staging` geladen.<br>**Fall 2 (auch auf `v1.5.4+`):** `explorer /desktop=ARES35,1280x800` scheitert auf manchen SteamOS/XWayland-Ständen. | **Fall 1:** `v1.5.4+` repariert automatisch (`install-runner --force` erzwingt Neuinstallation).<br>**Fall 2:** Mit **`ARES35_STEAMDECK_DESKTOP=0`** starten und im Spiel auf **Borderless Window** stellen. |
 | **Dumptruck-Crash: `vkd3d_realloc Out of memory` / `d3dbc_operand_from_vsir` / `pdh.dll`** | Wine nutzt Builtin-`vkd3d-shader` statt nativer `d3dcompiler_43.dll` / `d3dx9_43.dll` (oder fehlendem `d3dcompiler_43=n,b`-Override). `pdh.dll` ist meist ein Folgefehler des Crash-Reporters. | **`v1.5.5+`** prüft beide DLLs (inkl. `MZ`-PE-Header) vor dem Start automatisch, versucht Nachinstallation über `winetricks`/Protontricks und korrigiert `WINEDLLOVERRIDES`. Manuell: `rm -f <prefix>/.ares35-winetricks-done && python3 ares35-linux.py setup-prefix --dir <spielordner>`. *(Abschaltbar mit `ARES35_SKIP_DX9_AUTOFIX=1`.)* |
-| **In-Game-Login: kurzes „Please wait“, dann passiert nichts** | Meist temporärer Login-/Session-Zustand oder fehlendes `server.cer` im Wine-Root-Store. | Einmal komplett neu starten; falls es bleibt, prüfen ob `server.cer`, `.ares35-cert-reg-installed` und `ares35-ca-bundle.pem` existieren, oder mit `--debug` starten. |
+| **In-Game-Login: kurzes „Please wait“, dann passiert nichts** | Meist temporärer Login-/Session-Zustand, fehlendes `server.cer` im Wine-Root-Store oder Zahlen/Sonderzeichen im Benutzernamen. | Einmal komplett neu starten; falls es bleibt, prüfen ob `server.cer`, `.ares35-cert-reg-installed` und `ares35-ca-bundle.pem` existieren. Bei Problemen mit dem Account möglichst nur Buchstaben (`A–Z`) verwenden (`main` @ `e39e2ee` warnt automatisch). |
+| **Steam Deck (`v1.5.7`): keine Tastatureingabe / UI nicht klickbar** | Experimentelles `wine-11.12-staging` + `UseTakeFocus="Y"` / `GrabFullscreen="Y"` aus `v1.5.7`. | Auf **`v1.5.8+`** aktualisieren – migriert automatisch zurück auf **`wine-11.23-staging`** und **`N/N`**. |
 | **Teammitglieder-Icons verschwinden auf der Karte** | Kein Linux-/Wine-/Mod-Bug – Server-Streaming-Reichweite (~200–300 m) + Client-`EntityRules.lua`. | Workaround: Squad-Leader setzt per Rechtsklick einen Squad-Waypoint. |
 
 ---
 
-## 6. Steam Deck: Umschauen (Maus/Joystick) & Alt+Tab – *(In Prüfung / Experimentell)*
+## 6. Steam Deck: Gelöste Ursachen & Verifizierung (`v1.5.8`)
 
-> [!WARNING]
-> **Status: In Prüfung / Experimentell (noch nicht als neuer Standard in `v1.5.6` übernommen).**  
-> Die Analyse basiert auf der Disassemblierung von `FirefallClient.exe` und dem Binärvergleich zwischen `wine-11.0 (Proton)` und `wine-11.19` / `12.0-rc2 (Staging)`. Der Live-Test auf echter Steam-Deck-Hardware läuft noch.
+> [!TIP]
+> **Status: ✅ Im Gaming Mode verifiziert (`v1.5.8`, 27.12.2026).**  
+> Mit **`wine-11.23-staging`**, lokal bereitgestellter **32-Bit-`libXi.so.6`**, **`gamescope-explorer`** und **`[focus-helper]`** laufen Login, virtuelle Tastatur (`STEAM + X`), Controller und Kamera/Umschauen stabil bei **`1280x800` / `60 FPS`**.
 
-### Beobachtete Symptome
-- Login, Charaktererstellung, Laufen (`WASD`), Feuern (`LMB`), Alt-Fire (`RMB`) und UI-Cursor funktionieren.
-- **Umschauen / Kamerabewegung** reagiert weder mit Maus noch mit Joystick (im Desktop Mode und Gaming Mode).
-- **Alt+Tab** raus und wieder rein (auch bei Borderless) legt **alle** Eingaben dauerhaft lahm.
+### Verifizierte Ursachen & Lösungen (`v1.5.8`)
+1. **Kein Umschauen / tote Kamera-Drehung (Hauptursache):**
+   - Auf SteamOS fehlt `/usr/lib32/libXi.so.6`. Ohne sie konnte `wine-11.23-staging` XInput 2.0 / `XI_RawMotion` nicht laden (0 relative `WM_INPUT`-Maus-Deltas). *(Die frühere Vermutung eines allgemeinen Wine-11.13+-RawInput-Bugs hat sich damit erledigt.)*
+   - **Lösung (`ensure_steamdeck_libxi32()`):** Kopiert 32-Bit-`libXi.so.6*` aus `SteamLinuxRuntime_4` (bzw. `SteamLinuxRuntime*`) nach `~/.local/share/ares35-linux/lib32/` und setzt `LD_LIBRARY_PATH` → `XInput2 2.2 available` (verifiziert: `6.776` relative Maus-Deltas, `60 FPS`).
+2. **Whitescreen / Blackscreen im Gaming Mode:**
+   - WineD3D-Fallback (wenn Steam `WINEDLLOVERRIDES` vorab setzte) und Hänger bei `direct-gamescope` vor der Swapchain-Erstellung.
+   - **Lösung:** Erzwingt `d3d9=n` in `build_runner_env()`, setzt `ENABLE_GAMESCOPE_WSI=0` / `DISABLE_GAMESCOPE_WSI=1` und startet über **`gamescope-explorer`** (`explorer /desktop=ARES35,1280x800` + `rd.videoMode "3"`).
+3. **Keine Tastatureingabe im Passwortfeld (`STEAM + X`):**
+   - Der virtuelle Desktop-Container (`explorer.exe`) behielt den X11-Fokus.
+   - **Lösung:** `_start_steamdeck_focus_helper()` setzt per `xdotool windowfocus` den Fokus gezielt auf das `Firefall`-Fenster.
+4. **Rückkehr von `v1.5.7` (`wine-11.12-staging` + `Y/Y`):**
+   - `wine-11.12-staging` und `UseTakeFocus="Y"` / `GrabFullscreen="Y"` führten auf dem echten Steam Deck zu fehlender Tastatureingabe bzw. nicht klickbarer UI. `v1.5.8` migriert automatisch zurück auf **`wine-11.23-staging`** und **`UseTakeFocus="N"` / `GrabFullscreen="N"`**.
 
-### Analysierte Ursachen
-1. **Wine-11.13+-RawInput-Umbau (`wine-11.23-staging`):**
-   - `FirefallClient.exe` liest Kamera-Drehung **ausschließlich** aus `WM_INPUT` (`lLastX`/`lLastY`), ohne Fallback auf `WM_MOUSEMOVE` oder DirectInput.
-   - Ab Wine 11.13+ liefert `MotionNotify` im `wineserver` nur noch `empty_raw = {0, 0}`, und `update_relative_valuators()` verwirft strikt `XIModeAbsolute`-Valuatoren. Unter XWayland (KWin & Gamescope) nutzt der Standard-Pointer `xwayland-pointer` jedoch `XIModeAbsolute` → `(0, 0)`.
-2. **`GrabFullscreen="N"` (Desktop Mode / Virtual Desktop / Multi-Monitor):**
-   - Blockiert in `win32u.so:clip_fullscreen_window()` das `XGrabPointer`-Clipping, sodass XWayland keinen Pointer-Lock aktiviert.
-3. **`UseTakeFocus="N"` (Alt+Tab-Totalausfall):**
-   - Deaktiviert `WM_TAKE_FOCUS`, sodass `X11DRV_FocusIn` die von KWins Alt+Tab-Umschalter gesendeten `NotifyGrab`/`NotifyUngrab`-Events verwirft – `OnAppActivate` feuert nicht wieder.
+### Optionale Rest-Checks (Desktop Mode)
+- Kurztest im **Desktop Mode** mit aktiver `libXi.so.6` (inkl. `WASD`-Verhalten der externen Tastatur und automatisch ausblendender Taskleiste).
+- Optional: Rücktasten (`L4`/`R4`/`L5`/`R5`) im Steam-Input-Profil belegen; Steam-Cloud-Persistenz von `configset_controller_neptune.vdf` prüfen.
 
-### Zu testender Workaround (noch experimentell)
-1. **Runner vor Wine 11.13 parallel testen:** Kron4ek **`wine-11.12-staging`** (`wine-11.12-staging-amd64.tar.xz`, **non-wow64!**) – alternativ im Gaming Mode Steams eingebautes Proton über die Steam-Kompatibilitätseinstellungen.
-2. **Wine-Registry anpassen (reversibel):**
-   ```bash
-   WINEPREFIX="<spielordner>/.wine32-prefix" \
-     "$HOME/.local/share/ares35-linux/runners/wine-11.12-staging/bin/wine" \
-     reg add 'HKCU\Software\Wine\X11 Driver' /v GrabFullscreen /t REG_SZ /d Y /f
-
-   WINEPREFIX="<spielordner>/.wine32-prefix" \
-     "$HOME/.local/share/ares35-linux/runners/wine-11.12-staging/bin/wine" \
-     reg add 'HKCU\Software\Wine\X11 Driver' /v UseTakeFocus /t REG_SZ /d Y /f
-   ```
-3. **Im Spiel:** Borderless Window (`rd.videoMode "3"`) testen; im Gaming Mode zusätzlich exklusives Vollbild (`rd.videoMode "1"`) gegenprüfen.
-4. **Diagnoselog (falls es noch klemmt):**
-   ```bash
-   WINEDEBUG=+rawinput,+cursor,+clipping,+event ARES35_STEAMDECK_DESKTOP=0 python3 ares35-linux.py play --dir "<spielordner>" 2>&1 \
-     | grep -i -E "RawMotion|valuator|ClipCursor|clip_fullscreen|clipping|Grab|FocusIn|FocusOut|WM_TAKE_FOCUS|rawinput" \
-     | head -n 200
-   ```
+### Diagnose bei Bedarf
+```bash
+WINEDEBUG=+rawinput,+cursor,+clipping,+event python3 ares35-linux.py play --dir "<spielordner>" 2>&1 \
+  | grep -i -E "libXi|XInput|RawMotion|valuator|ClipCursor|Grab|FocusIn|FocusOut|rawinput" \
+  | head -n 200
+```
 
 ---
 
