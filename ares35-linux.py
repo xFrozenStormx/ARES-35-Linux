@@ -1854,16 +1854,17 @@ def install_recommended_runner(
     force: bool = False,
     *,
     env: Optional[Mapping[str, str]] = None,
+    prefer_staging: bool = False,
 ) -> pathlib.Path:
     """
     DE: Installiert den passenden empfohlenen Runner:
-        - Steam Deck: Kron4ek wine-11.23-staging (ohne Proton-Patches)
+        - Steam Deck oder prefer_staging=True: Kron4ek wine-11.23-staging (ohne Proton-Patches)
         - Desktop-Linux: Wine-Proton (Kron4ek) Latest (unverändert)
     EN: Installs the platform-appropriate recommended runner:
-        - Steam Deck: Kron4ek wine-11.23-staging (non-Proton)
+        - Steam Deck or prefer_staging=True: Kron4ek wine-11.23-staging (non-Proton)
         - Desktop Linux: Wine-Proton (Kron4ek) Latest (unchanged)
     """
-    if detect_steam_deck(env=env)[0]:
+    if prefer_staging or detect_steam_deck(env=env)[0]:
         return install_kron4ek_wine_staging(target_dir=target_dir, force=force)
     return install_kron4ek_wine_proton(target_dir=target_dir, force=force)
 
@@ -2311,56 +2312,117 @@ def _steamdeck_x11_marker_is_current(marker_path: pathlib.Path) -> bool:
     return "UseTakeFocus=N" in text and "GrabFullscreen=N" in text
 
 
-def ensure_steamdeck_libxi32(
+def should_apply_x11_focus_fix(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    dmi_dir: Optional[pathlib.Path] = None,
+    os_release_path: Optional[pathlib.Path] = None,
+) -> Tuple[bool, str]:
+    """
+    DE: Entscheidet, ob der Wine-X11-Driver-Fokus-Fix (UseTakeFocus="N", GrabFullscreen="N")
+        gesetzt werden soll. Aktiv auf Steam Deck sowie auf Arch-basierten Systemen unter
+        KDE Plasma Wayland (wo XWayland sonst Fokus/Eingaben blockieren kann).
+        Per ARES35_X11_FOCUS_FIX=1/0 explizit überschreibbar.
+    EN: Decides whether to apply the Wine X11 Driver focus fix (UseTakeFocus="N", GrabFullscreen="N").
+        Active on Steam Deck and on Arch-based distros running KDE Plasma Wayland (where XWayland
+        can otherwise block focus/input). Explicitly overridable via ARES35_X11_FOCUS_FIX=1/0.
+    """
+    active_env = os.environ if env is None else env
+    override = str(active_env.get("ARES35_X11_FOCUS_FIX", "")).strip().lower()
+    if override in ("1", "true", "yes", "on"):
+        return True, "env:ARES35_X11_FOCUS_FIX=1"
+    if override in ("0", "false", "no", "off"):
+        return False, ""
+
+    is_deck, _deck_reason = detect_steam_deck(
+        env=active_env,
+        dmi_dir=dmi_dir,
+        os_release_path=os_release_path,
+    )
+    if is_deck:
+        return True, "steamdeck"
+
+    os_rel_file = pathlib.Path("/etc/os-release") if os_release_path is None else os_release_path
+    os_rel = _parse_os_release(os_rel_file)
+    distro_id = os_rel.get("ID", "").lower()
+    distro_like = os_rel.get("ID_LIKE", "").lower().split()
+    is_arch = distro_id in ("arch", "endeavouros", "cachyos", "manjaro", "garuda", "artix") or "arch" in distro_like
+    is_wayland = bool(active_env.get("WAYLAND_DISPLAY")) or str(active_env.get("XDG_SESSION_TYPE", "")).strip().lower() == "wayland"
+    desktop = f"{active_env.get('XDG_CURRENT_DESKTOP', '')} {active_env.get('DESKTOP_SESSION', '')}".lower()
+    is_kde = "kde" in desktop or "plasma" in desktop
+    if is_arch and is_wayland and is_kde:
+        return True, "arch-kde-wayland"
+
+    return False, ""
+
+
+def _libxi32_install_hint(os_release_path: Optional[pathlib.Path] = None) -> str:
+    """
+    DE: Gibt den passenden Paketbefehl zur Installation der 32-Bit-libXi.so.6 zurück.
+    EN: Returns the distro-appropriate package command to install 32-bit libXi.so.6.
+    """
+    os_rel_file = pathlib.Path("/etc/os-release") if os_release_path is None else os_release_path
+    os_rel = _parse_os_release(os_rel_file)
+    distro_id = os_rel.get("ID", "").lower()
+    distro_like = os_rel.get("ID_LIKE", "").lower().split()
+    if distro_id in ("arch", "steamos", "endeavouros", "cachyos", "manjaro", "garuda", "artix") or "arch" in distro_like:
+        return "sudo pacman -S lib32-libxi"
+    if distro_id in ("debian", "ubuntu", "pop", "linuxmint") or "debian" in distro_like or "ubuntu" in distro_like:
+        return "sudo apt install libxi6:i386"
+    if distro_id in ("fedora", "bazzite", "nobara") or "fedora" in distro_like:
+        return "sudo dnf install libXi.i686"
+    return "Install the 32-bit libXi package (Arch: lib32-libxi | Debian/Ubuntu/Pop!_OS: libxi6:i386 | Fedora: libXi.i686)"
+
+
+def ensure_libxi32(
     *,
     env: Optional[Mapping[str, str]] = None,
     lib_dir: Optional[pathlib.Path] = None,
     steam_common_dir: Optional[pathlib.Path] = None,
+    os_release_path: Optional[pathlib.Path] = None,
 ) -> Optional[pathlib.Path]:
     """
-    DE: Stellt auf SteamOS eine 32-Bit-`libXi.so.6` lokal unter
-        `~/.local/share/ares35-linux/lib32/` bereit (kopiert aus SteamLinuxRuntime_4
-        bzw. einem anderen SteamLinuxRuntime). Auf SteamOS fehlt `/usr/lib32/libXi.so.6`,
-        wodurch Wine XInput 2.0 / XI_RawMotion nicht laden kann und die Kamera/Maus-Deltas
-        im Spiel auf 0 bleiben. Auf Desktop-Linux oder wenn systemweit vorhanden: No-op.
-    EN: On SteamOS, provisions a 32-bit `libXi.so.6` locally inside
-        `~/.local/share/ares35-linux/lib32/` (copied from SteamLinuxRuntime_4 or another
-        SteamLinuxRuntime). SteamOS omits `/usr/lib32/libXi.so.6`, preventing Wine from
-        loading XInput 2.0 / XI_RawMotion and yielding zero WM_INPUT camera deltas.
-        No-op on Desktop Linux or when already present system-wide.
+    DE: Prüft systemweit auf 32-Bit-`libXi.so.6`. Falls sie fehlt (z. B. SteamOS oder Arch
+        ohne `lib32-libxi`), wird sie nach Möglichkeit lokal aus SteamLinuxRuntime nach
+        `~/.local/share/ares35-linux/lib32/` kopiert – sonst erscheint eine klare Warnung.
+        Ist sie systemweit vorhanden: No-op.
+    EN: Checks system-wide for 32-bit `libXi.so.6`. If missing (e.g. SteamOS or Arch without
+        `lib32-libxi`), provisions a local copy from SteamLinuxRuntime into
+        `~/.local/share/ares35-linux/lib32/` when available – otherwise prints a clear warning.
+        No-op when already present system-wide.
     """
-    if not detect_steam_deck(env=env)[0]:
+    sys_candidates = (
+        pathlib.Path("/usr/lib32/libXi.so.6"),
+        pathlib.Path("/lib32/libXi.so.6"),
+        pathlib.Path("/usr/lib/i386-linux-gnu/libXi.so.6"),
+        pathlib.Path("/lib/i386-linux-gnu/libXi.so.6"),
+    )
+    if any(p.exists() for p in sys_candidates):
         return None
     target_dir = lib_dir or (pathlib.Path.home() / ".local" / "share" / "ares35-linux" / "lib32")
     local_link = target_dir / "libXi.so.6"
     if local_link.exists():
         return target_dir
-    for sys_path in (
-        pathlib.Path("/usr/lib32/libXi.so.6"),
-        pathlib.Path("/usr/lib/i386-linux-gnu/libXi.so.6"),
-        pathlib.Path("/lib/i386-linux-gnu/libXi.so.6"),
-    ):
-        if sys_path.exists():
-            return None
+    tag = "[Steam Deck]" if detect_steam_deck(env=env, os_release_path=os_release_path)[0] else "[libXi 32-bit]"
     common = steam_common_dir or (pathlib.Path.home() / ".local" / "share" / "Steam" / "steamapps" / "common")
-    if not common.is_dir():
-        return None
     candidates: List[pathlib.Path] = []
-    preferred = common / "SteamLinuxRuntime_4"
-    search_roots = [preferred] + sorted(p for p in common.glob("SteamLinuxRuntime*") if p != preferred)
-    for root in search_roots:
-        if not root.is_dir():
-            continue
-        for hit in sorted(root.glob("**/files/lib/i386-linux-gnu/libXi.so.6*")):
-            if hit.is_file() and not hit.is_symlink():
-                candidates.append(hit)
+    if common.is_dir():
+        preferred = common / "SteamLinuxRuntime_4"
+        search_roots = [preferred] + sorted(p for p in common.glob("SteamLinuxRuntime*") if p != preferred)
+        for root in search_roots:
+            if not root.is_dir():
+                continue
+            for hit in sorted(root.glob("**/files/lib/i386-linux-gnu/libXi.so.6*")):
+                if hit.is_file() and not hit.is_symlink():
+                    candidates.append(hit)
+                    break
+            if candidates:
                 break
-        if candidates:
-            break
     if not candidates:
+        hint = _libxi32_install_hint(os_release_path=os_release_path)
         print(
-            "[Steam Deck] WARNING: 32-bit libXi.so.6 not found in system or SteamLinuxRuntime – "
-            "camera look (XInput 2.0 Raw Input) may not work.",
+            f"{tag} WARNING: 32-bit libXi.so.6 not found in system or SteamLinuxRuntime – "
+            f"camera look (XInput 2.0 Raw Input) may not work. Install with: {hint}",
             file=sys.stderr,
         )
         return None
@@ -2374,11 +2436,24 @@ def ensure_steamdeck_libxi32(
             local_link.unlink()
         if dst.name != "libXi.so.6":
             local_link.symlink_to(dst.name)
-        print(f"[Steam Deck] Provisioned 32-bit libXi.so.6 from {src.parent} -> {local_link}")
+        print(f"{tag} Provisioned 32-bit libXi.so.6 from {src.parent} -> {local_link}")
         return target_dir
     except OSError as exc:
-        print(f"[Steam Deck] Note: Could not copy 32-bit libXi.so.6 ({exc}).", file=sys.stderr)
+        print(f"{tag} Note: Could not copy 32-bit libXi.so.6 ({exc}).", file=sys.stderr)
         return None
+
+
+def ensure_steamdeck_libxi32(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    lib_dir: Optional[pathlib.Path] = None,
+    steam_common_dir: Optional[pathlib.Path] = None,
+) -> Optional[pathlib.Path]:
+    """
+    DE: Abwärtskompatibler Wrapper um ensure_libxi32().
+    EN: Backwards-compatible wrapper around ensure_libxi32().
+    """
+    return ensure_libxi32(env=env, lib_dir=lib_dir, steam_common_dir=steam_common_dir)
 
 
 def _start_steamdeck_focus_helper(game_pid: int, orig_ld_library_path: str, env: Mapping[str, str]) -> Optional[subprocess.Popen]:
@@ -2450,18 +2525,20 @@ def ensure_steamdeck_x11_driver_reg(
     env: Dict[str, str],
 ) -> bool:
     """
-    DE: Setzt auf dem Steam Deck UseTakeFocus="N" und GrabFullscreen="N" in der Wine-Registry
-        (verifiziert im Desktop Mode & Gaming Mode; migriert ältere Y/Y-Marker automatisch).
-        Auf normalem Desktop-Linux wird nichts geändert.
-    EN: On Steam Deck, sets UseTakeFocus="N" and GrabFullscreen="N" in the Wine registry
-        (verified in Desktop Mode & Gaming Mode; migrates older Y/Y markers automatically).
-        No-op on regular Desktop Linux.
+    DE: Setzt UseTakeFocus="N" und GrabFullscreen="N" in der Wine-Registry auf Steam Deck
+        sowie auf Arch + KDE Plasma Wayland (oder bei ARES35_X11_FOCUS_FIX=1).
+        Migriert ältere Y/Y-Marker automatisch zurück auf N/N.
+    EN: Sets UseTakeFocus="N" and GrabFullscreen="N" in the Wine registry on Steam Deck
+        and on Arch + KDE Plasma Wayland (or when ARES35_X11_FOCUS_FIX=1).
+        Automatically migrates older Y/Y markers back to N/N.
     """
-    if not detect_steam_deck(env=env)[0]:
+    apply_fix, fix_reason = should_apply_x11_focus_fix(env=env)
+    if not apply_fix:
         return False
     marker = prefix_dir / ".ares35-steamdeck-x11-reg-installed"
     if _steamdeck_x11_marker_is_current(marker):
         return False
+    tag = "[Steam Deck]" if fix_reason == "steamdeck" else f"[X11 Focus Fix ({fix_reason})]"
 
     reg_file = prefix_dir / "ares35-steamdeck-x11-driver.reg"
     reg_text = (
@@ -2483,11 +2560,11 @@ def ensure_steamdeck_x11_driver_reg(
         proc.wait()
         if proc.returncode == 0:
             marker.write_text("UseTakeFocus=N\nGrabFullscreen=N\n", encoding="utf-8")
-            print("[Steam Deck] Applied Wine X11 Driver focus fix (UseTakeFocus=N, GrabFullscreen=N).")
+            print(f"{tag} Applied Wine X11 Driver focus fix (UseTakeFocus=N, GrabFullscreen=N).")
             return True
-        print(f"[Steam Deck] Note: Wine X11 Driver registry import exited with code {proc.returncode}.")
+        print(f"{tag} Note: Wine X11 Driver registry import exited with code {proc.returncode}.")
     except Exception as exc:
-        print(f"[Steam Deck] Note: Could not apply Wine X11 Driver registry fix: {exc}", file=sys.stderr)
+        print(f"{tag} Note: Could not apply Wine X11 Driver registry fix: {exc}", file=sys.stderr)
     return False
 
 
@@ -2757,19 +2834,18 @@ def build_runner_env(
         saved_ovr = saved_env.get("WINEDLLOVERRIDES")
         if isinstance(saved_ovr, str) and _winedlloverrides_has_native(saved_ovr, "d3d9"):
             env["WINEDLLOVERRIDES"] = _merge_winedlloverride(env.get("WINEDLLOVERRIDES", ""), "d3d9", "n")
-    # DE: Steam-Deck-spezifische Laufzeit-Fixes (Gaming Mode WSI aus & 32-Bit libXi.so.6 für Raw Input).
-    # EN: Steam Deck runtime fixes (disable Gamescope WSI in Gaming Mode & provide 32-bit libXi.so.6).
-    if detect_steam_deck(env=env)[0]:
-        if for_game and is_steam_deck_gaming_mode(env):
+    # DE: Steam-Deck-Laufzeit-Fixes (Gaming Mode WSI aus) sowie distro-übergreifendes 32-Bit libXi.so.6.
+    # EN: Steam Deck runtime fixes (disable Gamescope WSI) plus cross-distro 32-bit libXi.so.6 check.
+    if for_game:
+        if detect_steam_deck(env=env)[0] and is_steam_deck_gaming_mode(env):
             env["ENABLE_GAMESCOPE_WSI"] = "0"
             env["DISABLE_GAMESCOPE_WSI"] = "1"
-        if for_game:
-            libxi_dir = ensure_steamdeck_libxi32(env=env)
-            if libxi_dir is not None:
-                cur_ld = env.get("LD_LIBRARY_PATH", "")
-                ld_parts = [p for p in cur_ld.split(":") if p]
-                if str(libxi_dir) not in ld_parts:
-                    env["LD_LIBRARY_PATH"] = f"{libxi_dir}:{cur_ld}" if cur_ld else str(libxi_dir)
+        libxi_dir = ensure_libxi32(env=env)
+        if libxi_dir is not None:
+            cur_ld = env.get("LD_LIBRARY_PATH", "")
+            ld_parts = [p for p in cur_ld.split(":") if p]
+            if str(libxi_dir) not in ld_parts:
+                env["LD_LIBRARY_PATH"] = f"{libxi_dir}:{cur_ld}" if cur_ld else str(libxi_dir)
     prefix_dir.mkdir(parents=True, exist_ok=True)
     if runner_kind == "proton":
         env["STEAM_COMPAT_DATA_PATH"] = str(prefix_dir)
@@ -3277,13 +3353,18 @@ def setup_prefix(install_dir: pathlib.Path, prefix_dir: pathlib.Path, runner_pat
     if runner_kind == "wine" and needed_verbs:
         _ensure_prefix_winetricks_verbs(prefix_dir, runner_path, env, needed_verbs, auto_install_protontricks=True)
 
-    # DE: Optionale Steam-Deck-Fixes (nur aktiv, wenn ein Steam Deck erkannt wird).
-    # EN: Optional Steam Deck fixes (only active when a Steam Deck is detected).
+    # DE: Steam-Deck-Fixes sowie X11-Driver-Fokus-Fix (auch Arch + KDE Plasma Wayland).
+    # EN: Steam Deck fixes plus X11 Driver focus fix (also on Arch + KDE Plasma Wayland).
     is_deck, deck_reason = detect_steam_deck(env=env)
     if is_deck:
         print(f"[Steam Deck] Detected ({deck_reason}) – applying Steam Deck prefix defaults.")
         ensure_steamdeck_x11_driver_reg(install_dir, prefix_dir, runner_path, runner_kind, env)
         ensure_steamdeck_game_configs(prefix_dir, runner_kind, env=env)
+    else:
+        apply_x11, x11_reason = should_apply_x11_focus_fix(env=env)
+        if apply_x11:
+            print(f"[X11 Focus Fix] Detected ({x11_reason}) – applying Wine X11 Driver focus fix.")
+            ensure_steamdeck_x11_driver_reg(install_dir, prefix_dir, runner_path, runner_kind, env)
 
     # Check if Play.ps1 / Setup.ps1 exist and show any notable launch args
     play_ps1 = install_dir / "Play.ps1"
@@ -3514,8 +3595,8 @@ def play_game(
         "--envmnemonic=beta-1688",
         "--envname=beta",
     ] + extra_args
-    # DE: Steam-Deck-Erkennung – Fixes werden ausschließlich auf dem Steam Deck angewendet.
-    # EN: Steam Deck detection – fixes are strictly applied only on a Steam Deck.
+    # DE: Steam-Deck-Erkennung sowie Arch+KDE-Wayland-Fokus-Fix & Runner-Hinweis.
+    # EN: Steam Deck detection plus Arch+KDE Wayland focus fix & runner hint.
     is_deck, deck_reason = detect_steam_deck(env=env)
     if is_deck:
         print(f"[Steam Deck] Detected ({deck_reason}).")
@@ -3531,6 +3612,17 @@ def play_game(
         ensure_steamdeck_game_configs(prefix_dir, runner_kind, env=env)
         for hint in check_steamdeck_kwin_hints(env=env):
             print(hint)
+    else:
+        apply_x11, x11_reason = should_apply_x11_focus_fix(env=env)
+        if apply_x11:
+            ensure_steamdeck_x11_driver_reg(install_dir, prefix_dir, runner_path, runner_kind, env)
+            if is_kron4ek_proton_runner(runner_path):
+                print(
+                    f"[X11 Focus Fix ({x11_reason})] NOTE / HINWEIS: 'Wine-Proton (Kron4ek)' can freeze on Options "
+                    "or block typing under Wayland/KDE Plasma. If that happens, install non-Proton Staging:\n"
+                    f"  python3 ares35-linux.py install-runner --staging  ({KRON4EK_STEAMDECK_RUNNER_DIR_NAME})\n"
+                    "  (Bei Freeze/Options-Problemen unter Wayland/KDE bitte auf wine-11.23-staging wechseln.)"
+                )
 
     launch_cmd, launch_mode = build_game_launch_cmd(exe, game_args, runner_path, runner_kind, env=env)
     if launch_mode == "steamdeck-proton-no-explorer":
@@ -4050,6 +4142,42 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         assert username_has_digits_or_special("Player_One") is True
         assert username_has_digits_or_special("player.one@example.com") is True
         assert username_has_digits_or_special("player123@example.com") is True
+
+        # Cross-distro X11 focus fix (Steam Deck + Arch/KDE Wayland) & libXi.so.6 checks
+        fake_os_arch = td_path / "os-release-arch"
+        fake_os_arch.write_text('ID=arch\nNAME="Arch Linux"\n', encoding="utf-8")
+        fake_os_fedora = td_path / "os-release-fedora"
+        fake_os_fedora.write_text('ID=fedora\nNAME="Fedora Linux"\n', encoding="utf-8")
+        fake_os_pop = td_path / "os-release-pop"
+        fake_os_pop.write_text('ID=pop\nID_LIKE="ubuntu debian"\n', encoding="utf-8")
+        assert should_apply_x11_focus_fix(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_arch,
+        ) == (True, "arch-kde-wayland")
+        assert should_apply_x11_focus_fix(
+            env={"XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_arch,
+        ) == (False, "")
+        assert should_apply_x11_focus_fix(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_fedora,
+        ) == (False, "")
+        assert should_apply_x11_focus_fix(
+            env={"ARES35_X11_FOCUS_FIX": "1"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_fedora,
+        ) == (True, "env:ARES35_X11_FOCUS_FIX=1")
+        assert should_apply_x11_focus_fix(
+            env={"ARES35_X11_FOCUS_FIX": "0", "WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_arch,
+        ) == (False, "")
+        assert "lib32-libxi" in _libxi32_install_hint(os_release_path=fake_os_arch)
+        assert "libxi6:i386" in _libxi32_install_hint(os_release_path=fake_os_pop)
+        assert "libXi.i686" in _libxi32_install_hint(os_release_path=fake_os_fedora)
 
         # DX9 native shader DLL & WINEDLLOVERRIDES checks (offline, synthetic prefixes)
         assert _winedlloverrides_has_native("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43") is True
@@ -6165,6 +6293,7 @@ def main() -> int:
     parser.add_argument("--game-arg", action="append", default=[], help="Extra launch arguments for FirefallClient.exe")
     parser.add_argument("--save-config", action="store_true", help="Save runner/prefix/launcher locally to <dir>/ares35-local.json")
     parser.add_argument("--force", action="store_true", help="Force reinstall for install-runner / install-dxvk / self-update")
+    parser.add_argument("--staging", action="store_true", help="With 'install-runner': install non-Proton Kron4ek wine-11.23-staging (helpful on Wayland/KDE/Arch/Steam Deck)")
     parser.add_argument("--check", action="store_true", help="With 'self-update': only check for updates without installing")
     parser.add_argument("--no-auto-runner", action="store_true", help="Skip automatic download of Wine-Proton (Kron4ek) during install")
     parser.add_argument("--no-auto-dxvk", action="store_true", help="Skip automatic DXVK installation during install / configure-hardware")
@@ -6174,7 +6303,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "install-runner":
-        install_recommended_runner(force=args.force)
+        install_recommended_runner(force=args.force, prefer_staging=args.staging)
         return 0
 
     if args.command == "runners":
@@ -6303,7 +6432,7 @@ def main() -> int:
         return int(gui_mod.main(["--dir", str(install_dir)]))
 
     if cmd == "install-runner":
-        install_recommended_runner(force=args.force)
+        install_recommended_runner(force=args.force, prefer_staging=args.staging)
         return 0
 
     if cmd == "self-update":
