@@ -111,7 +111,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.10"
+SCRIPT_VERSION = "1.5.11"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1858,13 +1858,15 @@ def install_recommended_runner(
 ) -> pathlib.Path:
     """
     DE: Installiert den passenden empfohlenen Runner:
-        - Steam Deck oder prefer_staging=True: Kron4ek wine-11.23-staging (ohne Proton-Patches)
-        - Desktop-Linux: Wine-Proton (Kron4ek) Latest (unverändert)
+        - Steam Deck, COSMIC Wayland (z. B. Pop!_OS 26.04) oder prefer_staging=True:
+          Kron4ek wine-11.23-staging (ohne Proton-Patches)
+        - Sonstiges Desktop-Linux: Wine-Proton (Kron4ek) Latest (unverändert)
     EN: Installs the platform-appropriate recommended runner:
-        - Steam Deck or prefer_staging=True: Kron4ek wine-11.23-staging (non-Proton)
-        - Desktop Linux: Wine-Proton (Kron4ek) Latest (unchanged)
+        - Steam Deck, COSMIC Wayland (e.g. Pop!_OS 26.04), or prefer_staging=True:
+          Kron4ek wine-11.23-staging (non-Proton)
+        - Other Desktop Linux: Wine-Proton (Kron4ek) Latest (unchanged)
     """
-    if prefer_staging or detect_steam_deck(env=env)[0]:
+    if prefer_staging or detect_steam_deck(env=env)[0] or detect_cosmic_wayland(env=env)[0]:
         return install_kron4ek_wine_staging(target_dir=target_dir, force=force)
     return install_kron4ek_wine_proton(target_dir=target_dir, force=force)
 
@@ -2312,6 +2314,131 @@ def _steamdeck_x11_marker_is_current(marker_path: pathlib.Path) -> bool:
     return "UseTakeFocus=N" in text and "GrabFullscreen=N" in text
 
 
+def detect_cosmic_wayland(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> Tuple[bool, str]:
+    """
+    DE: Erkennt den COSMIC-Wayland-Desktop (z. B. Pop!_OS 26.04+), bei dem
+        Multi-Monitor-XWayland-Sitzungen sonst Klick-/Scroll-Probleme zeigen können.
+    EN: Detects the COSMIC Wayland desktop (e.g. Pop!_OS 26.04+), where multi-monitor
+        XWayland sessions can otherwise lose click/scroll input.
+    """
+    active_env = os.environ if env is None else env
+    is_wayland = bool(active_env.get("WAYLAND_DISPLAY")) or str(active_env.get("XDG_SESSION_TYPE", "")).strip().lower() == "wayland"
+    desktop = f"{active_env.get('XDG_CURRENT_DESKTOP', '')} {active_env.get('DESKTOP_SESSION', '')}".lower()
+    if is_wayland and "cosmic" in desktop:
+        return True, "cosmic-wayland"
+    return False, ""
+
+
+def should_use_gamescope(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> Tuple[bool, str]:
+    """
+    DE: Entscheidet, ob FirefallClient.exe in `gamescope` gekapselt gestartet werden soll.
+        Verhindert doppeltes Nesting, wenn GAMESCOPE_WAYLAND_DISPLAY bereits gesetzt ist.
+        Steuerbar per ARES35_GAMESCOPE=1/0 (bzw. --gamescope / --no-gamescope).
+    EN: Decides whether FirefallClient.exe should launch inside `gamescope`.
+        Avoids double nesting when GAMESCOPE_WAYLAND_DISPLAY is already set.
+        Controllable via ARES35_GAMESCOPE=1/0 (or --gamescope / --no-gamescope).
+    """
+    active_env = os.environ if env is None else env
+    if active_env.get("GAMESCOPE_WAYLAND_DISPLAY"):
+        return False, "already-in-gamescope"
+    override = str(active_env.get("ARES35_GAMESCOPE", "")).strip().lower()
+    if override in ("1", "true", "yes", "on"):
+        return True, "env:ARES35_GAMESCOPE=1"
+    if override in ("0", "false", "no", "off"):
+        return False, "env:ARES35_GAMESCOPE=0"
+    is_cosmic, reason = detect_cosmic_wayland(env=active_env)
+    if is_cosmic:
+        return True, reason
+    return False, ""
+
+
+def detect_gamescope_resolution(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    xrandr_output: Optional[str] = None,
+) -> Tuple[int, int]:
+    """
+    DE: Ermittelt eine sinnvolle Gamescope-Auflösung (ARES35_GAMESCOPE_RES, primärer
+        `xrandr`-Monitor oder Fallback 1920x1080).
+    EN: Resolves a sensible Gamescope resolution (ARES35_GAMESCOPE_RES, primary
+        `xrandr` monitor, or 1920x1080 fallback).
+    """
+    active_env = os.environ if env is None else env
+    override = str(active_env.get("ARES35_GAMESCOPE_RES", "")).strip().lower()
+    m_ov = re.fullmatch(r"(\d{3,5})x(\d{3,5})", override)
+    if m_ov:
+        return int(m_ov.group(1)), int(m_ov.group(2))
+
+    raw = xrandr_output
+    if raw is None and shutil.which("xrandr"):
+        try:
+            proc = subprocess.run(["xrandr", "--current"], capture_output=True, text=True, env=dict(active_env), timeout=3)
+            if proc.returncode == 0:
+                raw = proc.stdout
+        except Exception:
+            raw = None
+    if raw:
+        m_prim = re.search(r"connected\s+primary\s+(\d{3,5})x(\d{3,5})\+", raw)
+        if m_prim:
+            return int(m_prim.group(1)), int(m_prim.group(2))
+        m_any = re.search(r"connected\s+(\d{3,5})x(\d{3,5})\+", raw)
+        if m_any:
+            return int(m_any.group(1)), int(m_any.group(2))
+    return 1920, 1080
+
+
+def _gamescope_install_hint(os_release_path: Optional[pathlib.Path] = None) -> str:
+    """
+    DE: Gibt den passenden Paketbefehl zur Installation von `gamescope` zurück.
+    EN: Returns the distro-appropriate package command to install `gamescope`.
+    """
+    os_rel_file = pathlib.Path("/etc/os-release") if os_release_path is None else os_release_path
+    os_rel = _parse_os_release(os_rel_file)
+    distro_id = os_rel.get("ID", "").lower()
+    distro_like = os_rel.get("ID_LIKE", "").lower().split()
+    if distro_id in ("debian", "ubuntu", "pop", "linuxmint") or "debian" in distro_like or "ubuntu" in distro_like:
+        return "sudo apt install gamescope"
+    if distro_id in ("arch", "steamos", "endeavouros", "cachyos", "manjaro", "garuda", "artix") or "arch" in distro_like:
+        return "sudo pacman -S gamescope"
+    if distro_id in ("fedora", "bazzite", "nobara") or "fedora" in distro_like:
+        return "sudo dnf install gamescope"
+    return "Install gamescope (Pop!_OS/Ubuntu/Debian: sudo apt install gamescope | Arch: sudo pacman -S gamescope | Fedora: sudo dnf install gamescope)"
+
+
+def check_32bit_audio_libs(
+    *,
+    os_release_path: Optional[pathlib.Path] = None,
+) -> Optional[str]:
+    """
+    DE: Prüft auf Debian/Ubuntu/Pop!_OS, ob 32-Bit-Audio-Bibliotheken für Wine vorhanden sind,
+        und gibt bei Fehlen einen freundlichen Installationshinweis zurück.
+    EN: Checks on Debian/Ubuntu/Pop!_OS whether 32-bit audio libraries for Wine are installed,
+        returning a friendly install hint if missing.
+    """
+    os_rel_file = pathlib.Path("/etc/os-release") if os_release_path is None else os_release_path
+    os_rel = _parse_os_release(os_rel_file)
+    distro_id = os_rel.get("ID", "").lower()
+    distro_like = os_rel.get("ID_LIKE", "").lower().split()
+    if not (distro_id in ("debian", "ubuntu", "pop", "linuxmint") or "debian" in distro_like or "ubuntu" in distro_like):
+        return None
+    candidates = (
+        pathlib.Path("/usr/lib/i386-linux-gnu/libpulse.so.0"),
+        pathlib.Path("/usr/lib/i386-linux-gnu/alsa-lib/libasound_module_pcm_pulse.so"),
+    )
+    if any(p.exists() for p in candidates):
+        return None
+    return (
+        "[Audio 32-bit] NOTE / HINWEIS: 32-bit audio libraries not found – if game audio is silent, run: "
+        "sudo apt install libpulse0:i386 libasound2-plugins:i386"
+    )
+
+
 def should_apply_x11_focus_fix(
     *,
     env: Optional[Mapping[str, str]] = None,
@@ -2320,12 +2447,11 @@ def should_apply_x11_focus_fix(
 ) -> Tuple[bool, str]:
     """
     DE: Entscheidet, ob der Wine-X11-Driver-Fokus-Fix (UseTakeFocus="N", GrabFullscreen="N")
-        gesetzt werden soll. Aktiv auf Steam Deck sowie auf Arch-basierten Systemen unter
-        KDE Plasma Wayland (wo XWayland sonst Fokus/Eingaben blockieren kann).
-        Per ARES35_X11_FOCUS_FIX=1/0 explizit überschreibbar.
+        gesetzt werden soll. Aktiv auf Steam Deck, Arch + KDE Plasma Wayland sowie
+        COSMIC Wayland (z. B. Pop!_OS 26.04+). Per ARES35_X11_FOCUS_FIX=1/0 überschreibbar.
     EN: Decides whether to apply the Wine X11 Driver focus fix (UseTakeFocus="N", GrabFullscreen="N").
-        Active on Steam Deck and on Arch-based distros running KDE Plasma Wayland (where XWayland
-        can otherwise block focus/input). Explicitly overridable via ARES35_X11_FOCUS_FIX=1/0.
+        Active on Steam Deck, Arch + KDE Plasma Wayland, and COSMIC Wayland (e.g. Pop!_OS 26.04+).
+        Explicitly overridable via ARES35_X11_FOCUS_FIX=1/0.
     """
     active_env = os.environ if env is None else env
     override = str(active_env.get("ARES35_X11_FOCUS_FIX", "")).strip().lower()
@@ -2341,6 +2467,10 @@ def should_apply_x11_focus_fix(
     )
     if is_deck:
         return True, "steamdeck"
+
+    is_cosmic, cosmic_reason = detect_cosmic_wayland(env=active_env)
+    if is_cosmic:
+        return True, cosmic_reason
 
     os_rel_file = pathlib.Path("/etc/os-release") if os_release_path is None else os_release_path
     os_rel = _parse_os_release(os_rel_file)
@@ -2846,6 +2976,9 @@ def build_runner_env(
             ld_parts = [p for p in cur_ld.split(":") if p]
             if str(libxi_dir) not in ld_parts:
                 env["LD_LIBRARY_PATH"] = f"{libxi_dir}:{cur_ld}" if cur_ld else str(libxi_dir)
+        audio_hint = check_32bit_audio_libs()
+        if audio_hint:
+            print(audio_hint, file=sys.stderr)
     prefix_dir.mkdir(parents=True, exist_ok=True)
     if runner_kind == "proton":
         env["STEAM_COMPAT_DATA_PATH"] = str(prefix_dir)
@@ -2875,12 +3008,24 @@ def run_in_prefix(
     cwd: pathlib.Path,
     wait_children: bool = False,
     log_file: Optional[pathlib.Path] = None,
+    use_gamescope: bool = False,
 ) -> subprocess.Popen:
     if runner_kind == "proton":
         verb = "waitforexitandrun" if wait_children else "run"
         full_cmd = [str(runner_path), verb] + cmd_args
     else:
         full_cmd = [str(runner_path)] + cmd_args
+    if use_gamescope:
+        gs_bin = shutil.which("gamescope")
+        if gs_bin:
+            w, h = detect_gamescope_resolution(env=env)
+            print(f"[Gamescope] Wrapping game launch at {w}x{h} (disable with --no-gamescope or ARES35_GAMESCOPE=0).")
+            full_cmd = [gs_bin, "-w", str(w), "-h", str(h), "-W", str(w), "-H", str(h), "--"] + full_cmd
+        else:
+            print(
+                f"[Gamescope] NOTE / HINWEIS: gamescope is not installed – launching directly. "
+                f"For multi-monitor click/scroll fixes under COSMIC/Wayland, run: {_gamescope_install_hint()}"
+            )
     if log_file is not None:
         fh = open(log_file, "wb")
         proc = subprocess.Popen(full_cmd, cwd=str(cwd), env=env, stdout=fh, stderr=subprocess.STDOUT)
@@ -3637,6 +3782,9 @@ def play_game(
     elif launch_mode != "desktop-default":
         print(f"[Steam Deck] Launch mode: {launch_mode}")
 
+    use_gs, gs_reason = should_use_gamescope(env=env)
+    if use_gs:
+        print(f"[Gamescope] Auto-enabled ({gs_reason}).")
     log_file = (install_dir / "ares35-debug.log") if debug else None
     if log_file:
         print(f"Writing debug log to: {log_file}")
@@ -3650,6 +3798,7 @@ def play_game(
         cwd=exe.parent,
         wait_children=True,
         log_file=log_file,
+        use_gamescope=use_gs,
     )
     focus_helper_proc: Optional[subprocess.Popen] = None
     if launch_mode == "steamdeck-gamescope-explorer":
@@ -4178,6 +4327,27 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         assert "lib32-libxi" in _libxi32_install_hint(os_release_path=fake_os_arch)
         assert "libxi6:i386" in _libxi32_install_hint(os_release_path=fake_os_pop)
         assert "libXi.i686" in _libxi32_install_hint(os_release_path=fake_os_fedora)
+
+        # COSMIC Wayland detection, gamescope gating, resolution & install hints
+        assert detect_cosmic_wayland(env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "COSMIC"}) == (True, "cosmic-wayland")
+        assert detect_cosmic_wayland(env={"XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "COSMIC"}) == (False, "")
+        assert should_apply_x11_focus_fix(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "COSMIC"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_pop,
+        ) == (True, "cosmic-wayland")
+        assert should_use_gamescope(env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "COSMIC"}) == (True, "cosmic-wayland")
+        assert should_use_gamescope(env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "COSMIC", "ARES35_GAMESCOPE": "0"}) == (False, "env:ARES35_GAMESCOPE=0")
+        assert should_use_gamescope(env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "GNOME"}) == (False, "")
+        assert should_use_gamescope(env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "GNOME", "ARES35_GAMESCOPE": "1"}) == (True, "env:ARES35_GAMESCOPE=1")
+        assert should_use_gamescope(env={"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "ARES35_GAMESCOPE": "1"}) == (False, "already-in-gamescope")
+        fake_xr = "DP-1 connected primary 2560x1440+0+0\nHDMI-1 connected 1920x1080+2560+0\n"
+        assert detect_gamescope_resolution(env={}, xrandr_output=fake_xr) == (2560, 1440)
+        assert detect_gamescope_resolution(env={"ARES35_GAMESCOPE_RES": "1280x720"}, xrandr_output=fake_xr) == (1280, 720)
+        assert detect_gamescope_resolution(env={}, xrandr_output="") == (1920, 1080)
+        assert "apt install gamescope" in _gamescope_install_hint(os_release_path=fake_os_pop)
+        assert "pacman -S gamescope" in _gamescope_install_hint(os_release_path=fake_os_arch)
+        assert "dnf install gamescope" in _gamescope_install_hint(os_release_path=fake_os_fedora)
 
         # Multi-model AMD PCI string filter check (e.g. Navi 32 [Radeon RX 7700 XT / 7800 XT] + Raphael)
         import importlib.util
@@ -6339,6 +6509,8 @@ def main() -> int:
     parser.add_argument("--save-config", action="store_true", help="Save runner/prefix/launcher locally to <dir>/ares35-local.json")
     parser.add_argument("--force", action="store_true", help="Force reinstall for install-runner / install-dxvk / self-update")
     parser.add_argument("--staging", action="store_true", help="With 'install-runner': install non-Proton Kron4ek wine-11.23-staging (helpful on Wayland/KDE/Arch/Steam Deck)")
+    parser.add_argument("--gamescope", action="store_true", help="Launch FirefallClient.exe inside gamescope (auto-enabled on COSMIC Wayland)")
+    parser.add_argument("--no-gamescope", action="store_true", help="Disable automatic gamescope wrapping on COSMIC Wayland")
     parser.add_argument("--check", action="store_true", help="With 'self-update': only check for updates without installing")
     parser.add_argument("--no-auto-runner", action="store_true", help="Skip automatic download of Wine-Proton (Kron4ek) during install")
     parser.add_argument("--no-auto-dxvk", action="store_true", help="Skip automatic DXVK installation during install / configure-hardware")
@@ -6346,6 +6518,11 @@ def main() -> int:
     parser.add_argument("--simple-gui", action="store_true", help="Force the simple login dialog instead of the WebView UI")
     parser.add_argument("--debug", action="store_true", help="Enable Wine/Proton debug log when launching the game")
     args = parser.parse_args()
+
+    if args.gamescope:
+        os.environ["ARES35_GAMESCOPE"] = "1"
+    elif args.no_gamescope:
+        os.environ["ARES35_GAMESCOPE"] = "0"
 
     if args.command == "install-runner":
         install_recommended_runner(force=args.force, prefer_staging=args.staging)
