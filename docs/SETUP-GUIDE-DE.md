@@ -1,13 +1,13 @@
-# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.9`)
+# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.10`)
 
 Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und dem verifizierten Steam-Deck-Setup.
 
 > [!NOTE]
 > Die englische Version findest du in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md).  
 > Alle Befehle und Screenshots sind ohne persönliche Pfade oder E-Mail-Adressen erstellt.  
-> **Aktueller Stand:** Release **`v1.5.9`** (28.12.2026) – inkl. Arch/KDE-Wayland-Fokus-Fix, distro-übergreifendem `libXi.so.6`-Check, `install-runner --staging` & DE/EN-Benutzernamen-Warnung.
+> **Aktueller Stand:** Release **`v1.5.10`** (28.12.2026) – inkl. Fix für geteilte AMD-PCI-Namen (`RX 7700 XT / 7800 XT` → `DXVK: No adapters found`), Arch/KDE-Wayland-Fokus-Fix, `libXi.so.6`-Check & `install-runner --staging`.
 
-### Aktueller Community-Status (`v1.5.9`, Stand: 28.12.2026)
+### Aktueller Community-Status (`v1.5.10`, Stand: 28.12.2026)
 
 | Distribution / Plattform | Status | Hinweis |
 |---|---|---|
@@ -94,7 +94,7 @@ Auf Desktop-Linux öffnet sich der originale ARES-35-Launcher in **WebKitGTK 6.0
 
 ---
 
-## 3. Desktop-Linux: Hardware, Vulkan & DXVK (`v1.5.9`)
+## 3. Desktop-Linux: Hardware, Vulkan & DXVK (`v1.5.10`)
 
 Der Konfigurator (`ares35-configure-hardware.py`) läuft bei `install` automatisch mit – oder einzeln über:
 ```bash
@@ -104,7 +104,7 @@ python3 ares35-linux.py configure-hardware --dir ~/ARES35-Online
 | System / GPU-Typ | Was `ares35-configure-hardware.py` einstellt | Wichtige Hinweise |
 |---|---|---|
 | **AMD (Single-GPU)** | `VK_DRIVER_FILES` + `VK_ICD_FILENAMES` (`radeon_icd...`), `WINEDLLOVERRIDES=d3d9=n`, `DXVK v2.6.2` | **Keine NVIDIA-Variablen** (`__NV_PRIME_RENDER_OFFLOAD`, `nvidia_icd...`) in `ares35-local.json` stehen lassen! 32-Bit-RADV muss installiert sein (`mesa-vulkan-drivers.i686` / `lib32-vulkan-radeon` / `mesa-vulkan-drivers:i386`). |
-| **AMD Hybrid / Laptop (iGPU + dGPU)** | Spezifischer `DXVK_FILTER_DEVICE_NAME` (seit `v1.5.4` inkl. Laptop-Suffixen wie `RX 6600M`, `RX 6700S`, `RX 6850M XT`, `RX 7600XT`), `DRI_PRIME=1` **nur** wenn dGPU nicht `boot_vga` ist | Beugt dem Fehler `Failed to initialize redhanded (error=0xd9172371)` vor, wenn DXVK versehentlich die iGPU wählt. |
+| **AMD Hybrid / Laptop (iGPU + dGPU)** | Spezifischer `DXVK_FILTER_DEVICE_NAME` (seit `v1.5.10`: bei geteilten PCI-Namen wie `RX 7700 XT / 7800 XT` exaktes `vulkaninfo`-Modell bzw. **`Radeon RX`** statt falschem Ersttreffer `RX 7700`), `DRI_PRIME=1` **nur** wenn dGPU nicht `boot_vga` ist | Beugt `DXVK: No adapters found` und `redhanded (error=0xd9172371)` durch falsche/zu enge Filter vor. |
 | **NVIDIA (Single & Hybrid)** | `DXVK_FILTER_DEVICE_NAME=NVIDIA`, `WINEDLLOVERRIDES=d3d9=n;nvapi,nvapi64=d`, bei Hybrid-Laptop zusätzlich `__NV_PRIME_RENDER_OFFLOAD=1` + `__GLX_VENDOR_LIBRARY_NAME=nvidia` | 32-Bit-Vulkan-Treiber erforderlich (`xorg-x11-drv-nvidia-libs.i686` / `lib32-nvidia-utils`). |
 | **Intel (Single & Hybrid)** | `DXVK_FILTER_DEVICE_NAME=Intel` (bei Hybrid), `WINEDLLOVERRIDES=d3d9=n` | 32-Bit-Intel-Vulkan (`mesa-vulkan-drivers.i686` / `lib32-vulkan-intel` / `mesa-vulkan-drivers:i386`). |
 | **Debian / Ubuntu Multiarch** | Seit **`v1.5.6`** erkennt `_has_32bit_bare_library()` auch einzelne ICD-JSONs mit reinem Dateinamen (`"library_path": "libvulkan_radeon.so"`, `libvulkan_intel.so`, `nvidia`) in `/usr/lib/i386-linux-gnu`, `/lib/i386-linux-gnu`, `/usr/lib32` & `/lib32` | Vorher schlug die Erkennung fehl, weil nur `vendor == "nvidia"` geprüft wurde. |
@@ -160,6 +160,7 @@ flowchart TD
 | **Dumptruck-Crash: `vkd3d_realloc Out of memory` / `d3dbc_operand_from_vsir` / `pdh.dll`** | Wine nutzt Builtin-`vkd3d-shader` statt nativer `d3dcompiler_43.dll` / `d3dx9_43.dll` (oder fehlendem `d3dcompiler_43=n,b`-Override). `pdh.dll` ist meist ein Folgefehler des Crash-Reporters. | **`v1.5.5+`** prüft beide DLLs (inkl. `MZ`-PE-Header) vor dem Start automatisch, versucht Nachinstallation über `winetricks`/Protontricks und korrigiert `WINEDLLOVERRIDES`. Manuell: `rm -f <prefix>/.ares35-winetricks-done && python3 ares35-linux.py setup-prefix --dir <spielordner>`. *(Abschaltbar mit `ARES35_SKIP_DX9_AUTOFIX=1`.)* |
 | **In-Game-Login: kurzes „Please wait“, dann passiert nichts** | Meist temporärer Login-/Session-Zustand, fehlendes `server.cer` im Wine-Root-Store oder Zahlen/Sonderzeichen im Benutzernamen. | Einmal komplett neu starten; falls es bleibt, prüfen ob `server.cer`, `.ares35-cert-reg-installed` und `ares35-ca-bundle.pem` existieren. Bei Problemen mit dem Account möglichst nur Buchstaben (`A–Z`) verwenden (`v1.5.9+` warnt automatisch). |
 | **Arch/KDE Wayland (oder COSMIC): Freeze bei `Options` / Tippen** | `Wine-Proton (Kron4ek)` unter Wayland/XWayland, fehlendes `UseTakeFocus="N"`/`GrabFullscreen="N"` oder fehlendes 32-Bit-`libXi.so.6`. | Auf **`v1.5.9+`** aktualisieren: `python3 ares35-linux.py install-runner --staging`, dann mit `wine-11.23-staging` testen (auf Arch+KDE Wayland greift der Fokus-Fix automatisch, sonst `ARES35_X11_FOCUS_FIX=1`). Auf Arch zudem `sudo pacman -S lib32-libxi`. |
+| **`DXVK: No adapters found` trotz installiertem 32-Bit-Vulkan (AMD)** | Geteilter PCI-Name wie `Navi 32 [Radeon RX 7700 XT / 7800 XT]` erzeugte vor `v1.5.10` einen falschen `DXVK_FILTER_DEVICE_NAME` (`RX 7700` auf einer RX 7800 XT). | Auf **`v1.5.10+`** aktualisieren (`self-update`) und `python3 ares35-linux.py configure-hardware --dir <spielordner>` erneut ausführen. |
 | **Steam Deck (`v1.5.7`): keine Tastatureingabe / UI nicht klickbar** | Experimentelles `wine-11.12-staging` + `UseTakeFocus="Y"` / `GrabFullscreen="Y"` aus `v1.5.7`. | Auf **`v1.5.8+`** aktualisieren – migriert automatisch zurück auf **`wine-11.23-staging`** und **`N/N`**. |
 | **Teammitglieder-Icons verschwinden auf der Karte** | Kein Linux-/Wine-/Mod-Bug – Server-Streaming-Reichweite (~200–300 m) + Client-`EntityRules.lua`. | Workaround: Squad-Leader setzt per Rechtsklick einen Squad-Waypoint. |
 

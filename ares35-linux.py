@@ -111,7 +111,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.9"
+SCRIPT_VERSION = "1.5.10"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -4178,6 +4178,51 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
         assert "lib32-libxi" in _libxi32_install_hint(os_release_path=fake_os_arch)
         assert "libxi6:i386" in _libxi32_install_hint(os_release_path=fake_os_pop)
         assert "libXi.i686" in _libxi32_install_hint(os_release_path=fake_os_fedora)
+
+        # Multi-model AMD PCI string filter check (e.g. Navi 32 [Radeon RX 7700 XT / 7800 XT] + Raphael)
+        import importlib.util
+        hw_spec = importlib.util.spec_from_file_location(
+            "ares35_hw_test",
+            str(pathlib.Path(__file__).resolve().parent / "ares35-configure-hardware.py"),
+        )
+        if hw_spec and hw_spec.loader:
+            hw_mod = importlib.util.module_from_spec(hw_spec)
+            sys.modules["ares35_hw_test"] = hw_mod
+            hw_spec.loader.exec_module(hw_mod)
+            g_n32 = hw_mod.GPUInfo(
+                card="card1", vendor="amd", vendor_id="1002", device_id="747e",
+                pci_slot="03:00.0", name="Navi 32 [Radeon RX 7700 XT / 7800 XT]",
+                boot_vga=False, is_igpu=False,
+            )
+            g_igpu = hw_mod.GPUInfo(
+                card="card0", vendor="amd", vendor_id="1002", device_id="164e",
+                pci_slot="19:00.0", name="Raphael",
+                boot_vga=True, is_igpu=True,
+            )
+            assert hw_mod._extract_dxvk_filter_name(g_n32, [g_n32, g_igpu], vulkan_names=[]) == "Radeon RX"
+            assert hw_mod._extract_dxvk_filter_name(
+                g_n32,
+                [g_n32, g_igpu],
+                vulkan_names=["AMD Radeon RX 7800 XT (RADV NAVI32)", "AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)"],
+            ) == "RX 7800"
+            g_n31 = hw_mod.GPUInfo(
+                card="card1", vendor="amd", vendor_id="1002", device_id="744c",
+                pci_slot="03:00.0", name="Navi 31 [Radeon RX 7900 XT/7900 XTX/7900M]",
+                boot_vga=False, is_igpu=False,
+            )
+            assert hw_mod._extract_dxvk_filter_name(g_n31, [g_n31, g_igpu], vulkan_names=[]) == "Radeon RX"
+            g_6600m = hw_mod.GPUInfo(
+                card="card1", vendor="amd", vendor_id="1002", device_id="73ff",
+                pci_slot="03:00.0", name="Radeon RX 6600M",
+                boot_vga=False, is_igpu=False,
+            )
+            assert hw_mod._extract_dxvk_filter_name(g_6600m, [g_6600m, g_igpu], vulkan_names=[]) == "RX 6600M"
+            g_n22 = hw_mod.GPUInfo(
+                card="card2", vendor="amd", vendor_id="1002", device_id="73df",
+                pci_slot="05:00.0", name="Navi 22 [Radeon RX 6700/6700 XT/6750 XT / 6800M/6850M XT]",
+                boot_vga=False, is_igpu=False,
+            )
+            assert hw_mod._extract_dxvk_filter_name(g_n22, [g_n22, g_n32], vulkan_names=[]) == "NAVI22"
 
         # DX9 native shader DLL & WINEDLLOVERRIDES checks (offline, synthetic prefixes)
         assert _winedlloverrides_has_native("d3d9=n;d3dcompiler_43=n", "d3dcompiler_43") is True

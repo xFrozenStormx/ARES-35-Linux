@@ -1,13 +1,13 @@
-# ARES-35 Linux – Complete Setup Guide & Troubleshooting (as of `v1.5.9`)
+# ARES-35 Linux – Complete Setup Guide & Troubleshooting (as of `v1.5.10`)
 
 This guide walks step by step through setting up **ARES-35 (Firefall Open Beta `v0.7.1688`)** on **Desktop Linux** and **Steam Deck / SteamOS** – including real GUI screenshots, workflow & troubleshooting diagrams, common errors, and the verified Steam Deck setup.
 
 > [!NOTE]
 > The German version is available in [`SETUP-GUIDE-DE.md`](SETUP-GUIDE-DE.md).  
 > All commands and screenshots are sanitized without personal paths or email addresses.  
-> **Current state:** Release **`v1.5.9`** (2026-12-28) – incl. Arch/KDE Wayland focus fix, cross-distro `libXi.so.6` check, `install-runner --staging` & DE/EN username warning.
+> **Current state:** Release **`v1.5.10`** (2026-12-28) – incl. fix for shared AMD PCI names (`RX 7700 XT / 7800 XT` → `DXVK: No adapters found`), Arch/KDE Wayland focus fix, `libXi.so.6` check & `install-runner --staging`.
 
-### Current Community Status (`v1.5.9`, as of 2026-12-28)
+### Current Community Status (`v1.5.10`, as of 2026-12-28)
 
 | Distribution / Platform | Status | Notes |
 |---|---|---|
@@ -94,7 +94,7 @@ On Desktop Linux, the original ARES-35 Launcher opens via **WebKitGTK 6.0** (on 
 
 ---
 
-## 3. Desktop Linux: Hardware, Vulkan & DXVK (`v1.5.9`)
+## 3. Desktop Linux: Hardware, Vulkan & DXVK (`v1.5.10`)
 
 The hardware configurator (`ares35-configure-hardware.py`) runs automatically during `install`, or standalone:
 ```bash
@@ -104,7 +104,7 @@ python3 ares35-linux.py configure-hardware --dir ~/ARES35-Online
 | System / GPU Type | What `ares35-configure-hardware.py` sets | Important Notes |
 |---|---|---|
 | **AMD (Single GPU)** | `VK_DRIVER_FILES` + `VK_ICD_FILENAMES` (`radeon_icd...`), `WINEDLLOVERRIDES=d3d9=n`, `DXVK v2.6.2` | **Never leave NVIDIA env vars** (`__NV_PRIME_RENDER_OFFLOAD`, `nvidia_icd...`) in `ares35-local.json`! 32-bit RADV is required (`mesa-vulkan-drivers.i686` / `lib32-vulkan-radeon` / `mesa-vulkan-drivers:i386`). |
-| **AMD Hybrid / Laptop (iGPU + dGPU)** | Specific `DXVK_FILTER_DEVICE_NAME` (since `v1.5.4` includes laptop suffixes such as `RX 6600M`, `RX 6700S`, `RX 6850M XT`, `RX 7600XT`), `DRI_PRIME=1` **only** when the dGPU is not `boot_vga` | Prevents `Failed to initialize redhanded (error=0xd9172371)` when DXVK accidentally picks the iGPU. |
+| **AMD Hybrid / Laptop (iGPU + dGPU)** | Specific `DXVK_FILTER_DEVICE_NAME` (since `v1.5.10`: for shared PCI names like `RX 7700 XT / 7800 XT`, uses exact `vulkaninfo` model or **`Radeon RX`** instead of wrong first match `RX 7700`), `DRI_PRIME=1` **only** when the dGPU is not `boot_vga` | Prevents `DXVK: No adapters found` and `redhanded (error=0xd9172371)` caused by wrong/over-specific filters. |
 | **NVIDIA (Single & Hybrid)** | `DXVK_FILTER_DEVICE_NAME=NVIDIA`, `WINEDLLOVERRIDES=d3d9=n;nvapi,nvapi64=d`, plus `__NV_PRIME_RENDER_OFFLOAD=1` + `__GLX_VENDOR_LIBRARY_NAME=nvidia` on hybrid laptops | Requires 32-bit NVIDIA Vulkan libraries (`xorg-x11-drv-nvidia-libs.i686` / `lib32-nvidia-utils`). |
 | **Intel (Single & Hybrid)** | `DXVK_FILTER_DEVICE_NAME=Intel` (on hybrid), `WINEDLLOVERRIDES=d3d9=n` | Requires 32-bit Intel Vulkan (`mesa-vulkan-drivers.i686` / `lib32-vulkan-intel` / `mesa-vulkan-drivers:i386`). |
 | **Debian / Ubuntu Multiarch** | Since **`v1.5.6`**, `_has_32bit_bare_library()` also detects single ICD JSON files with bare library names (`"library_path": "libvulkan_radeon.so"`, `libvulkan_intel.so`, `nvidia`) in `/usr/lib/i386-linux-gnu`, `/lib/i386-linux-gnu`, `/usr/lib32` & `/lib32` | Previously failed for AMD/Intel because only `vendor == "nvidia"` was checked. |
@@ -160,6 +160,7 @@ flowchart TD
 | **Dumptruck crash: `vkd3d_realloc Out of memory` / `d3dbc_operand_from_vsir` / `pdh.dll`** | Wine uses builtin `vkd3d-shader` instead of native `d3dcompiler_43.dll` / `d3dx9_43.dll` (or missing `d3dcompiler_43=n,b` override). `pdh.dll` is typically triggered afterward by the crash reporter. | **`v1.5.5+`** automatically checks both DLLs (including `MZ` PE header), attempts repair via `winetricks`/Protontricks, and fixes `WINEDLLOVERRIDES`. Manual: `rm -f <prefix>/.ares35-winetricks-done && python3 ares35-linux.py setup-prefix --dir <game-dir>`. *(Disable with `ARES35_SKIP_DX9_AUTOFIX=1`.)* |
 | **In-game login: brief “Please wait”, then nothing happens** | Usually transient login/session state, missing `server.cer` in the Wine Root store, or digits/special characters in username. | Restart once; if it persists, verify `server.cer`, `.ares35-cert-reg-installed`, and `ares35-ca-bundle.pem`. For new accounts, prefer letters only (`A–Z`) (`v1.5.9+` warns automatically). |
 | **Arch/KDE Wayland (or COSMIC): freeze on `Options` / typing** | `Wine-Proton (Kron4ek)` under Wayland/XWayland, missing `UseTakeFocus="N"`/`GrabFullscreen="N"`, or missing 32-bit `libXi.so.6`. | Update to **`v1.5.9+`**: run `python3 ares35-linux.py install-runner --staging` and test with `wine-11.23-staging` (focus fix applies automatically on Arch+KDE Wayland, or set `ARES35_X11_FOCUS_FIX=1`). On Arch also run `sudo pacman -S lib32-libxi`. |
+| **`DXVK: No adapters found` despite 32-bit Vulkan installed (AMD)** | Shared PCI string like `Navi 32 [Radeon RX 7700 XT / 7800 XT]` produced a wrong `DXVK_FILTER_DEVICE_NAME` before `v1.5.10` (`RX 7700` on an RX 7800 XT). | Update to **`v1.5.10+`** (`self-update`) and rerun `python3 ares35-linux.py configure-hardware --dir <game-dir>`. |
 | **Steam Deck (`v1.5.7`): no keyboard input / unclickable UI** | Experimental `wine-11.12-staging` + `UseTakeFocus="Y"` / `GrabFullscreen="Y"` from `v1.5.7`. | Update to **`v1.5.8+`** – automatically migrates back to **`wine-11.23-staging`** and **`N/N`**. |
 | **Squad member icons disappear on map** | Not a Linux/Wine/mod bug – server entity streaming range (~200–300 m) + client `EntityRules.lua`. | Workaround: Have the squad leader place a squad waypoint (always globally visible). |
 

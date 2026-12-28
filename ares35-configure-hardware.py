@@ -196,26 +196,101 @@ def _classify_is_igpu(vendor: str, name: str) -> bool:
     return False
 
 
-def _extract_dxvk_filter_name(target_gpu: GPUInfo, all_gpus: List[GPUInfo]) -> Optional[str]:
+def _detect_amd_vulkan_device_names() -> List[str]:
+    """
+    DE: Liest echte AMD-Vulkan-Gerätenamen aus `vulkaninfo --summary` (falls vorhanden),
+        damit z. B. bei 'RX 7700 XT / 7800 XT' das tatsächlich verbaute Modell gewählt wird.
+    EN: Reads real AMD Vulkan deviceNames from `vulkaninfo --summary` (if available) so
+        multi-model PCI strings like 'RX 7700 XT / 7800 XT' resolve to the installed GPU.
+    """
+    vinfo = shutil.which("vulkaninfo")
+    if not vinfo:
+        return []
+    try:
+        proc = subprocess.run([vinfo, "--summary"], capture_output=True, text=True, timeout=4)
+        if proc.returncode != 0:
+            return []
+    except Exception:
+        return []
+    names: List[str] = []
+    for line in proc.stdout.splitlines():
+        m = re.search(r"deviceName\s*=\s*(.+)", line)
+        if not m:
+            continue
+        dev = m.group(1).strip()
+        low = dev.lower()
+        if ("amd" in low or "radeon" in low) and "llvmpipe" not in low and "lavapipe" not in low:
+            names.append(dev)
+    return names
+
+
+def _extract_dxvk_filter_name(
+    target_gpu: GPUInfo,
+    all_gpus: List[GPUInfo],
+    vulkan_names: Optional[List[str]] = None,
+) -> Optional[str]:
     """
     DE: Bestimmt einen eindeutigen DXVK_FILTER_DEVICE_NAME-Substring, wenn mehrere GPUs vorhanden sind.
-        Bei zwei AMD-GPUs (z. B. RX 7900 + Radeon 610M) wird gezielt das Modell (z. B. '7900') gewählt.
+        Vermeidet Fehlmatches bei geteilten PCI-Namen wie 'Navi 32 [Radeon RX 7700 XT / 7800 XT]':
+        1) Bei vorhandenem `vulkaninfo` exaktes RX-Modell verwenden (z. B. 'RX 7800').
+        2) Bei eindeutiger RX-Nummer (z. B. 'RX 6600M' oder 'RX 7900 XT/7900 XTX') diese wählen.
+        3) Bei mehreren Modellen per '/' + iGPU als zweiter GPU: 'Radeon RX' (passt auf alle
+           RADV-/Mesa-/AMDVLK-Versionen, schließt die iGPU sicher aus).
     EN: Pick a specific DXVK_FILTER_DEVICE_NAME substring when multiple GPUs are present.
-        For dual-AMD systems (e.g. RX 7900 + Radeon 610M), selects the model number (e.g. '7900').
+        Avoids false mismatches on shared PCI names like 'Navi 32 [Radeon RX 7700 XT / 7800 XT]':
+        1) If `vulkaninfo` is available, pick the exact installed RX model (e.g. 'RX 7800').
+        2) If all RX tokens share a single model number (e.g. 'RX 6600M' or 'RX 7900 XT/7900 XTX'), use it.
+        3) If multiple slash-separated models exist alongside an iGPU: use 'Radeon RX' (works across
+           all RADV/Mesa/AMDVLK versions while reliably excluding the iGPU).
     """
     same_vendor = [g for g in all_gpus if g.vendor == target_gpu.vendor]
     if target_gpu.vendor == "nvidia":
         return "NVIDIA"
     if target_gpu.vendor == "amd":
         if len(same_vendor) >= 2:
-            # DE: Auch Laptop-Modelle mit M/S-Suffix (z. B. RX 6600M, RX 6700S) und XT-Varianten ohne Leerzeichen (RX 7600XT) matchen.
-            # EN: Also match laptop models with M/S suffix (e.g. RX 6600M, RX 6700S) and spaceless XT variants (RX 7600XT).
-            m = re.search(r"\bRX\s+(\d{3,4}[MS]?)(?![0-9])", target_gpu.name, re.IGNORECASE)
-            if m:
-                return f"RX {m.group(1).upper()}"
-            m2 = re.search(r"\b(Navi\s+\d+)\b", target_gpu.name, re.IGNORECASE)
+            # DE: Zuerst echte Vulkan-Gerätenamen prüfen (falls vulkaninfo vorhanden oder im Test übergeben).
+            # EN: Prefer real Vulkan device names first (when vulkaninfo exists or injected by tests).
+            vk_list = _detect_amd_vulkan_device_names() if vulkan_names is None else vulkan_names
+            if vk_list:
+                # Filter out obvious iGPU names (Radeon Graphics / 610M / 680M / 780M / RAPHAEL etc.)
+                vk_discrete = [
+                    d for d in vk_list
+                    if re.search(r"\bRX\s+\d{3,4}[MS]?\b", d, re.IGNORECASE)
+                ]
+                if len(vk_discrete) == 1:
+                    mv = re.search(r"\bRX\s+(\d{3,4}[MS]?)(?![0-9])", vk_discrete[0], re.IGNORECASE)
+                    if mv:
+                        return f"RX {mv.group(1).upper()}"
+
+            # DE: Alle RX-Modellnummern im PCI-Namen einsammeln (auch hinter '/' ohne wiederholtes 'RX').
+            # EN: Collect all RX model numbers in the PCI string (including slash-separated variants without repeated 'RX').
+            distinct_models: List[str] = []
+            bracket_m = re.search(r"\[([^\]]*Radeon\s+RX[^\]]*)\]", target_gpu.name, re.IGNORECASE)
+            if bracket_m:
+                for tok in re.findall(r"(?<![A-Za-z0-9])(\d{3,4}[MS]?)(?![0-9])", bracket_m.group(1), re.IGNORECASE):
+                    up = tok.upper()
+                    if up not in distinct_models:
+                        distinct_models.append(up)
+            else:
+                for tok in re.findall(r"\bRX\s+(\d{3,4}[MS]?)(?![0-9])", target_gpu.name, re.IGNORECASE):
+                    up = tok.upper()
+                    if up not in distinct_models:
+                        distinct_models.append(up)
+
+            if len(distinct_models) == 1:
+                return f"RX {distinct_models[0]}"
+            if len(distinct_models) >= 2:
+                other_gpus = [g for g in same_vendor if g is not target_gpu]
+                if other_gpus and all(g.is_igpu for g in other_gpus):
+                    return "Radeon RX"
+                m_navi = re.search(r"\bNavi\s+(\d+)\b", target_gpu.name, re.IGNORECASE)
+                if m_navi:
+                    return f"NAVI{m_navi.group(1)}"
+                return "Radeon RX"
+
+            m2 = re.search(r"\bNavi\s+(\d+)\b", target_gpu.name, re.IGNORECASE)
             if m2:
-                return m2.group(1)
+                return f"NAVI{m2.group(1)}"
         return "AMD"
     if target_gpu.vendor == "intel":
         return "Intel"

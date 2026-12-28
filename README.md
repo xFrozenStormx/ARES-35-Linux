@@ -37,7 +37,7 @@ python3 ares35-linux.py gui --dir ~/ARES35-Online
 ## Documentation
 
 - **Setup Guide (with Screenshots & Flowcharts):** [DE](docs/SETUP-GUIDE-DE.md) ([PDF](docs/ARES35-Linux-Setup-Guide-DE.pdf)) | [EN](docs/SETUP-GUIDE-EN.md) ([PDF](docs/ARES35-Linux-Setup-Guide-EN.pdf))
-- **Community Status Report (`v1.5.9`):** [DE](docs/STATUS-REPORT-DE.md) ([PDF](docs/ARES35-Linux-Status-Report-DE.pdf)) | [EN](docs/STATUS-REPORT-EN.md) ([PDF](docs/ARES35-Linux-Status-Report-EN.pdf))
+- **Community Status Report (`v1.5.10`):** [DE](docs/STATUS-REPORT-DE.md) ([PDF](docs/ARES35-Linux-Status-Report-DE.pdf)) | [EN](docs/STATUS-REPORT-EN.md) ([PDF](docs/ARES35-Linux-Status-Report-EN.pdf))
 - **English:** [README-EN.md](README-EN.md) | [GRAPHICS-TROUBLESHOOTING-EN.md](GRAPHICS-TROUBLESHOOTING-EN.md) | [Mod Manager (EN)](mod-manager/README-EN.md)
 - **Deutsch:** [README-DE.md](README-DE.md) | [GRAPHICS-TROUBLESHOOTING-DE.md](GRAPHICS-TROUBLESHOOTING-DE.md) | [Mod-Manager (DE)](mod-manager/README-DE.md)
 - **Quickstart (DE + EN):** [QUICKSTART-DE-EN.txt](QUICKSTART-DE-EN.txt)
