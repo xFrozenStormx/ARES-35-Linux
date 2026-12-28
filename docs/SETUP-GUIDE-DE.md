@@ -1,13 +1,13 @@
-# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.8`)
+# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.9`)
 
-Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und dem verifizierten Steam-Deck-Setup (`v1.5.8`).
+Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und dem verifizierten Steam-Deck-Setup.
 
 > [!NOTE]
 > Die englische Version findest du in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md).  
 > Alle Befehle und Screenshots sind ohne persönliche Pfade oder E-Mail-Adressen erstellt.  
-> **Aktueller Stand:** Release **`v1.5.8`** (27.12.2026) | `main` @ `e39e2ee` (inkl. DE/EN-Warnung bei Zahlen/Sonderzeichen im Benutzernamen).
+> **Aktueller Stand:** Release **`v1.5.9`** (28.12.2026) – inkl. Arch/KDE-Wayland-Fokus-Fix, distro-übergreifendem `libXi.so.6`-Check, `install-runner --staging` & DE/EN-Benutzernamen-Warnung.
 
-### Aktueller Community-Status (`v1.5.8`, Stand: 28.12.2026)
+### Aktueller Community-Status (`v1.5.9`, Stand: 28.12.2026)
 
 | Distribution / Plattform | Status | Hinweis |
 |---|---|---|
@@ -15,8 +15,9 @@ Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35
 | **Debian** | ✅ Funktioniert | Community-bestätigt (Multiarch 32-Bit Vulkan-Fix ab `v1.5.6`) |
 | **Bazzite** | ✅ Funktioniert | Community-bestätigt (AMD/NVIDIA/Hybrid-Setup, DXVK `v2.6.2`) |
 | **Fedora** | ✅ Funktioniert | Community-bestätigt |
-| **SteamOS (Steam Deck)** | ✅ Funktioniert | Bestätigt im Gaming Mode @ `60 FPS` (`v1.5.8`: `wine-11.23-staging`, 32-Bit-`libXi.so.6`, `gamescope-explorer`, `[focus-helper]`, `d3d9=n`) |
-| **Pop!_OS** | 🟡 In Arbeit | **Aktueller Fokus** (Vulkan-/Hybrid-GPU-/Wayland-/COSMIC-Tests, u. a. Skalierung `100 %`, `UseTakeFocus="N"`, Virtual Desktop & `gamescope`) |
+| **SteamOS (Steam Deck)** | ✅ Funktioniert | Bestätigt im Gaming Mode @ `60 FPS` (`v1.5.8+`: `wine-11.23-staging`, 32-Bit-`libXi.so.6`, `gamescope-explorer`, `[focus-helper]`, `d3d9=n`) |
+| **Arch Linux (KDE Plasma Wayland)** | 🟡 Im Test | Seit `v1.5.9`: X11-Fokus-Fix (`UseTakeFocus="N"`/`GrabFullscreen="N"`), 32-Bit-`libXi.so.6`-Check (`lib32-libxi`) & `install-runner --staging` |
+| **Pop!_OS** | 🟡 In Arbeit | **Aktueller Fokus** (Vulkan-/Hybrid-GPU-/Wayland-/COSMIC-Tests, u. a. `wine-11.23-staging`, `ARES35_X11_FOCUS_FIX=1`, Skalierung `100 %`, Virtual Desktop & `gamescope`) |
 
 *(Kompakter 1–2-Seiten-Report für Discord: [`STATUS-REPORT-DE.md`](STATUS-REPORT-DE.md) / `ARES35-Linux-Status-Report-DE.pdf`.)*
 
@@ -66,7 +67,7 @@ Auf **Desktop-Linux** öffnet sich die native GTK-4-Oberfläche (mit Tkinter-Fal
 
 Die **6 Bereiche** im Überblick:
 1. **Ordner & Launcher-Paket:** Spielordner (~12 GB, **Warnung bei Pfadlänge > 45 Zeichen**) und `ARES35-Launcher.ps1` wählen.
-2. **ARES-35 Account (optional / für Download & Update):** Login für Download/Patching; das Passwort wird **niemals gespeichert**. Im zugeklappten Bereich lässt sich bei Bedarf direkt ein Invite-Code einlösen. *(Ab `main` @ `e39e2ee`: nicht-blockierende DE/EN-Warnung, falls Benutzername/Login Zahlen oder Sonderzeichen enthält.)*
+2. **ARES-35 Account (optional / für Download & Update):** Login für Download/Patching; das Passwort wird **niemals gespeichert**. Im zugeklappten Bereich lässt sich bei Bedarf direkt ein Invite-Code einlösen. *(Seit `v1.5.9`: nicht-blockierende DE/EN-Warnung, falls Benutzername/Login Zahlen oder Sonderzeichen enthält.)*
 3. **Wine-Runner (32-Bit-fähig):** Automatische Auswahl & Installation (Desktop: `Wine-Proton (Kron4ek) Latest`; Steam Deck: `Kron4ek wine-11.23-staging`, non-Proton, **ohne `wow64`**).
 4. **Grafik, Hardware & DXVK v2.6.2:** Automatische GPU-/Vulkan-Erkennung inkl. Modus-Wahl (`DXVK` vs. `WineD3D`) und optionalem `DXVK_HUD`.
 5. **Verknüpfung (`.desktop`):** Erstellt Desktop- und Anwendungsmenü-Starter.
@@ -93,7 +94,7 @@ Auf Desktop-Linux öffnet sich der originale ARES-35-Launcher in **WebKitGTK 6.0
 
 ---
 
-## 3. Desktop-Linux: Hardware, Vulkan & DXVK (`v1.5.8`)
+## 3. Desktop-Linux: Hardware, Vulkan & DXVK (`v1.5.9`)
 
 Der Konfigurator (`ares35-configure-hardware.py`) läuft bei `install` automatisch mit – oder einzeln über:
 ```bash
@@ -157,7 +158,8 @@ flowchart TD
 | **Steam Deck: Blauer leerer Wine-Desktop** | `Wine-Proton (Kron4ek)` wurde in `explorer /desktop` gestartet. | Auf `Kron4ek wine-11.23-staging` wechseln (`python3 ares35-linux.py install-runner`). |
 | **Steam Deck: `X Error: BadWindow (X_CreateWindow)`** | **Fall 1 (`v1.5.2`):** `wine-12.0-rc2-staging` wurde fälschlich in den Ordner `wine-11.23-staging` geladen.<br>**Fall 2 (auch auf `v1.5.4+`):** `explorer /desktop=ARES35,1280x800` scheitert auf manchen SteamOS/XWayland-Ständen. | **Fall 1:** `v1.5.4+` repariert automatisch (`install-runner --force` erzwingt Neuinstallation).<br>**Fall 2:** Mit **`ARES35_STEAMDECK_DESKTOP=0`** starten und im Spiel auf **Borderless Window** stellen. |
 | **Dumptruck-Crash: `vkd3d_realloc Out of memory` / `d3dbc_operand_from_vsir` / `pdh.dll`** | Wine nutzt Builtin-`vkd3d-shader` statt nativer `d3dcompiler_43.dll` / `d3dx9_43.dll` (oder fehlendem `d3dcompiler_43=n,b`-Override). `pdh.dll` ist meist ein Folgefehler des Crash-Reporters. | **`v1.5.5+`** prüft beide DLLs (inkl. `MZ`-PE-Header) vor dem Start automatisch, versucht Nachinstallation über `winetricks`/Protontricks und korrigiert `WINEDLLOVERRIDES`. Manuell: `rm -f <prefix>/.ares35-winetricks-done && python3 ares35-linux.py setup-prefix --dir <spielordner>`. *(Abschaltbar mit `ARES35_SKIP_DX9_AUTOFIX=1`.)* |
-| **In-Game-Login: kurzes „Please wait“, dann passiert nichts** | Meist temporärer Login-/Session-Zustand, fehlendes `server.cer` im Wine-Root-Store oder Zahlen/Sonderzeichen im Benutzernamen. | Einmal komplett neu starten; falls es bleibt, prüfen ob `server.cer`, `.ares35-cert-reg-installed` und `ares35-ca-bundle.pem` existieren. Bei Problemen mit dem Account möglichst nur Buchstaben (`A–Z`) verwenden (`main` @ `e39e2ee` warnt automatisch). |
+| **In-Game-Login: kurzes „Please wait“, dann passiert nichts** | Meist temporärer Login-/Session-Zustand, fehlendes `server.cer` im Wine-Root-Store oder Zahlen/Sonderzeichen im Benutzernamen. | Einmal komplett neu starten; falls es bleibt, prüfen ob `server.cer`, `.ares35-cert-reg-installed` und `ares35-ca-bundle.pem` existieren. Bei Problemen mit dem Account möglichst nur Buchstaben (`A–Z`) verwenden (`v1.5.9+` warnt automatisch). |
+| **Arch/KDE Wayland (oder COSMIC): Freeze bei `Options` / Tippen** | `Wine-Proton (Kron4ek)` unter Wayland/XWayland, fehlendes `UseTakeFocus="N"`/`GrabFullscreen="N"` oder fehlendes 32-Bit-`libXi.so.6`. | Auf **`v1.5.9+`** aktualisieren: `python3 ares35-linux.py install-runner --staging`, dann mit `wine-11.23-staging` testen (auf Arch+KDE Wayland greift der Fokus-Fix automatisch, sonst `ARES35_X11_FOCUS_FIX=1`). Auf Arch zudem `sudo pacman -S lib32-libxi`. |
 | **Steam Deck (`v1.5.7`): keine Tastatureingabe / UI nicht klickbar** | Experimentelles `wine-11.12-staging` + `UseTakeFocus="Y"` / `GrabFullscreen="Y"` aus `v1.5.7`. | Auf **`v1.5.8+`** aktualisieren – migriert automatisch zurück auf **`wine-11.23-staging`** und **`N/N`**. |
 | **Teammitglieder-Icons verschwinden auf der Karte** | Kein Linux-/Wine-/Mod-Bug – Server-Streaming-Reichweite (~200–300 m) + Client-`EntityRules.lua`. | Workaround: Squad-Leader setzt per Rechtsklick einen Squad-Waypoint. |
 
