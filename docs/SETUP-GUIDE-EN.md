@@ -16,8 +16,8 @@ This guide walks step by step through setting up **ARES-35 (Firefall Open Beta `
 | **Bazzite** | ✅ Working | Community-confirmed (AMD/NVIDIA/hybrid setups, DXVK `v2.6.2`) |
 | **Fedora** | ✅ Working | Community-confirmed |
 | **SteamOS (Steam Deck)** | ✅ Working | Confirmed in Gaming Mode @ `60 FPS` (`v1.5.8+`: `wine-11.23-staging`, 32-bit `libXi.so.6`, `gamescope-explorer`, `[focus-helper]`, `d3d9=n`) |
-| **Arch Linux (KDE Plasma Wayland)** | 🟡 Testing | Since `v1.5.9`: X11 focus fix (`UseTakeFocus="N"`/`GrabFullscreen="N"`), 32-bit `libXi.so.6` check (`lib32-libxi`) & `install-runner --staging` |
-| **Pop!_OS** | 🟡 In Progress | **Current focus** (Vulkan / hybrid GPU / Wayland / COSMIC tests, incl. `wine-11.23-staging`, `ARES35_X11_FOCUS_FIX=1`, `100%` scaling, Virtual Desktop & `gamescope`) |
+| **Arch Linux (KDE Plasma Wayland)** | ✅ Working | Confirmed since `v1.5.9`: X11 focus fix (`UseTakeFocus="N"`/`GrabFullscreen="N"`), 32-bit `libXi.so.6` check (`lib32-libxi`) & `install-runner --staging` |
+| **Pop!_OS** | ✅ Working | Confirmed on Pop!_OS 26.04 + COSMIC (multi-monitor): `v1.5.10` AMD PCI filter fix + **`gamescope`** (click/scroll fixed); audio: `libpulse0:i386 libasound2-plugins:i386` |
 
 *(Compact 1–2 page report for Discord: [`STATUS-REPORT-EN.md`](STATUS-REPORT-EN.md) / `ARES35-Linux-Status-Report-EN.pdf`.)*
 
@@ -161,6 +161,8 @@ flowchart TD
 | **In-game login: brief “Please wait”, then nothing happens** | Usually transient login/session state, missing `server.cer` in the Wine Root store, or digits/special characters in username. | Restart once; if it persists, verify `server.cer`, `.ares35-cert-reg-installed`, and `ares35-ca-bundle.pem`. For new accounts, prefer letters only (`A–Z`) (`v1.5.9+` warns automatically). |
 | **Arch/KDE Wayland (or COSMIC): freeze on `Options` / typing** | `Wine-Proton (Kron4ek)` under Wayland/XWayland, missing `UseTakeFocus="N"`/`GrabFullscreen="N"`, or missing 32-bit `libXi.so.6`. | Update to **`v1.5.9+`**: run `python3 ares35-linux.py install-runner --staging` and test with `wine-11.23-staging` (focus fix applies automatically on Arch+KDE Wayland, or set `ARES35_X11_FOCUS_FIX=1`). On Arch also run `sudo pacman -S lib32-libxi`. |
 | **`DXVK: No adapters found` despite 32-bit Vulkan installed (AMD)** | Shared PCI string like `Navi 32 [Radeon RX 7700 XT / 7800 XT]` produced a wrong `DXVK_FILTER_DEVICE_NAME` before `v1.5.10` (`RX 7700` on an RX 7800 XT). | Update to **`v1.5.10+`** (`self-update`) and rerun `python3 ares35-linux.py configure-hardware --dir <game-dir>`. |
+| **Pop!_OS / COSMIC (multi-monitor): cannot click or scroll EULA** | COSMIC/XWayland passes broken pointer/focus state to Firefall on multi-monitor setups. | Launch inside **`gamescope`** (`sudo apt install gamescope`): `gamescope -w 1920 -h 1080 -W 1920 -H 1080 -- python3 ares35-linux.py play --dir <game-dir> --runner "$HOME/.local/share/ares35-linux/runners/wine-11.23-staging/bin/wine"`. |
+| **No audio on Pop!_OS / Ubuntu / Debian (`mmdevapi:init_driver`)** | Missing 32-bit audio libraries for 32-bit Wine. | Install `sudo apt install libpulse0:i386 libasound2-plugins:i386`. |
 | **Steam Deck (`v1.5.7`): no keyboard input / unclickable UI** | Experimental `wine-11.12-staging` + `UseTakeFocus="Y"` / `GrabFullscreen="Y"` from `v1.5.7`. | Update to **`v1.5.8+`** – automatically migrates back to **`wine-11.23-staging`** and **`N/N`**. |
 | **Squad member icons disappear on map** | Not a Linux/Wine/mod bug – server entity streaming range (~200–300 m) + client `EntityRules.lua`. | Workaround: Have the squad leader place a squad waypoint (always globally visible). |
 

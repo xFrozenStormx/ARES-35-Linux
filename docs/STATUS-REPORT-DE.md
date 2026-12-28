@@ -3,7 +3,7 @@
 **Stand:** 28.12.2026 | **Projekt:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
 > [!NOTE]
-> Kurzübersicht über die aktuell getesteten Linux-Distributionen, die letzten Releases (`v1.5.4`–`v1.5.10`) und die nächsten offenen Tests.
+> Alle 7 getesteten Linux-Distributionen laufen inzwischen **✅ bestätigt** – inklusive Steam Deck (SteamOS), Arch Linux (KDE Plasma Wayland) und Pop!_OS 26.04 (COSMIC, Multi-Monitor).
 
 ---
 
@@ -16,8 +16,8 @@
 | **Bazzite** | ✅ Funktioniert | Von Community-Membern erfolgreich betrieben (u. a. Desktop & Hybrid-GPUs, `Wine-Proton (Kron4ek) Latest` + `DXVK v2.6.2`). |
 | **Fedora** | ✅ Funktioniert | Von Community-Membern erfolgreich betrieben. |
 | **SteamOS (Steam Deck)** | ✅ Funktioniert | Bestätigt im **Gaming Mode @ `60 FPS`** (DXVK `v2.6.2`). Seit **`v1.5.8`**: `wine-11.23-staging`, 32-Bit-`libXi.so.6` (`XInput2 2.2` / Raw Input für Kamera/Umschauen), `gamescope-explorer`, `[focus-helper]` (`STEAM + X`), erzwungenes `d3d9=n` & `UseTakeFocus="N"` / `GrabFullscreen="N"`. |
-| **Arch Linux (KDE Plasma Wayland)** | 🟡 Im Test | Seit **`v1.5.9`**: automatischer X11-Fokus-Fix (`UseTakeFocus="N"` / `GrabFullscreen="N"`), distro-übergreifender 32-Bit-`libXi.so.6`-Check (`lib32-libxi`) & `install-runner --staging` (`wine-11.23-staging`). |
-| **Pop!_OS** | 🟡 In Arbeit | **Aktueller Fokus** – **`v1.5.10`** behebt `DXVK: No adapters found` bei geteilten AMD-PCI-Namen (`Navi 32 [Radeon RX 7700 XT / 7800 XT]` + Raphael-iGPU). Weiterhin in Prüfung: Wayland / COSMIC, Skalierung `100 %`, Virtual Desktop & `gamescope`. |
+| **Arch Linux (KDE Plasma Wayland)** | ✅ Funktioniert | Bestätigt mit **`v1.5.9+`**: automatischer X11-Fokus-Fix (`UseTakeFocus="N"` / `GrabFullscreen="N"`), distro-übergreifender 32-Bit-`libXi.so.6`-Check (`lib32-libxi`) & `install-runner --staging` (`wine-11.23-staging`). |
+| **Pop!_OS** | ✅ Funktioniert | Bestätigt auf Pop!_OS 26.04 + COSMIC (3 Monitore, RX 7800 XT + Raphael-iGPU): **`v1.5.10`** behebt `DXVK: No adapters found`, **`gamescope`** löst Klick-/Scroll-Probleme unter Multi-Monitor-COSMIC/XWayland; für 32-Bit-Audio ggf. `libpulse0:i386 libasound2-plugins:i386`. |
 
 ---
 
@@ -35,10 +35,10 @@
 
 ---
 
-## 3. Nächste Schritte & Community-Feedback
+## 3. Verifizierte Tipps für Arch & Pop!_OS (COSMIC)
 
-- **Arch Linux (KDE Plasma Wayland):** Live-Test von **`v1.5.9`** (`self-update` → `install-runner --staging` → `wine-11.23-staging` + automatischer X11-Fokus-Fix `N/N` & `lib32-libxi`).
-- **Pop!_OS (aktueller Fokus):** Nach **`v1.5.10`** `configure-hardware` erneut ausführen (`DXVK_FILTER_DEVICE_NAME` → `RX 7800` / `Radeon RX`). Danach weiter mit Wayland/COSMIC (`install-runner --staging`, `ARES35_X11_FOCUS_FIX=1`, Skalierung `100 %`).
+- **Arch Linux (KDE Plasma Wayland):** `self-update` auf **`v1.5.9+`** → `python3 ares35-linux.py install-runner --staging` → mit `wine-11.23-staging` starten (X11-Fokus-Fix `N/N` greift automatisch; ggf. `sudo pacman -S lib32-libxi`).
+- **Pop!_OS 26.04 + COSMIC (Multi-Monitor):** `self-update` auf **`v1.5.10+`** → `configure-hardware` neu ausführen → bei Klick-/Scroll-Problemen in **`gamescope`** starten (`gamescope -w 1920 -h 1080 -W 1920 -H 1080 -- python3 ares35-linux.py play --dir <spielordner> --runner ...`). Falls Audio fehlt: `sudo apt install libpulse0:i386 libasound2-plugins:i386`.
 - **SteamOS (Steam Deck):** Läuft stabil im Gaming Mode – optionaler Kurztest im Desktop Mode mit `libXi.so.6` sowie Rücktasten-/Steam-Cloud-Persistenz.
 - **Dokumentation:** Ausführliche Schritt-für-Schritt-Anleitung mit echten GUI-Screenshots & Fehlerbaum siehe [`SETUP-GUIDE-DE.md`](SETUP-GUIDE-DE.md) / `ARES35-Linux-Setup-Guide-DE.pdf`.
 
