@@ -111,7 +111,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.12"
+SCRIPT_VERSION = "1.5.13"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -1148,14 +1148,17 @@ def install_or_update(
 
     # Update protection: check enabled mods and reapply them after patching if needed
     mods_mod = _load_mod_manager_module()
-    if mods_mod is not None and (install_dir / ".ares35-mods" / "registry.json").is_file():
+    if mods_mod is not None:
         try:
-            res = mods_mod.ModManager(install_dir).reapply_enabled_mods()
-            if res.get("restored_files"):
-                print(
-                    f"Mod update protection: restored {res['restored_files']} mod file(s) "
-                    f"({', '.join(res['reapplied_mods'])})."
-                )
+            mk_mgr = getattr(mods_mod, "create_mod_manager", mods_mod.ModManager)
+            mgr_inst = mk_mgr(install_dir)
+            if mgr_inst.registry_path.is_file():
+                res = mgr_inst.reapply_enabled_mods()
+                if res.get("restored_files"):
+                    print(
+                        f"Mod update protection: restored {res['restored_files']} mod file(s) "
+                        f"({', '.join(res['reapplied_mods'])})."
+                    )
         except Exception as exc:
             print(f"Note (mod update protection): {exc}")
 
@@ -6080,7 +6083,8 @@ def run_webui_launcher(
             try:
                 cur_dir = ctx["install_dir"]
                 assert isinstance(cur_dir, pathlib.Path)
-                count = mods_mod.ModManager(cur_dir).enabled_count()
+                mk_mgr = getattr(mods_mod, "create_mod_manager", mods_mod.ModManager)
+                count = mk_mgr(cur_dir).enabled_count()
             except Exception:
                 count = 0
         if not use_webkit:

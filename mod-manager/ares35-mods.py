@@ -156,6 +156,173 @@ def open_in_file_manager(path: pathlib.Path) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Persistent Preferences & Storage Path Resolution
+# DE: Dauerhafte Einstellungen & Auflösung der Mod-Speicherorte
+# EN: Persistent preferences & mod storage / ZIP source path resolution
+# ---------------------------------------------------------------------------
+
+def mod_prefs_path() -> pathlib.Path:
+    """
+    DE: Pfad zur Einstellungsdatei (~/.config/ares35-linux/mod-manager.json).
+    EN: Path to persistent Mod Manager preferences (~/.config/ares35-linux/mod-manager.json).
+    """
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = pathlib.Path(xdg).expanduser() if xdg else (pathlib.Path.home() / ".config")
+    return base / "ares35-linux" / "mod-manager.json"
+
+
+def load_mod_prefs() -> Dict[str, str]:
+    """
+    DE: Lädt gespeicherte Mod-Pfade (Mod-Speicherort, Mod-ZIP-Ordner).
+    EN: Load saved mod paths (mods storage folder, mod ZIPs folder).
+    """
+    p = mod_prefs_path()
+    try:
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
+    except Exception:
+        pass
+    return {}
+
+
+def save_mod_prefs(
+    mods_dir: Optional[pathlib.Path] = None,
+    mod_source_dir: Optional[pathlib.Path] = None,
+    clear_mods_dir: bool = False,
+    clear_mod_source_dir: bool = False,
+) -> None:
+    """
+    DE: Speichert gewählte Mod-Verzeichnisse dauerhaft in mod-manager.json (atomar).
+    EN: Persist selected mod directories atomically in mod-manager.json.
+    """
+    prefs = load_mod_prefs()
+    prefs.pop("game_dir", None)
+    if clear_mods_dir:
+        prefs.pop("mods_dir", None)
+    elif mods_dir is not None:
+        prefs["mods_dir"] = str(mods_dir.expanduser().resolve())
+    if clear_mod_source_dir:
+        prefs.pop("mod_source_dir", None)
+    elif mod_source_dir is not None:
+        prefs["mod_source_dir"] = str(mod_source_dir.expanduser().resolve())
+
+    p = mod_prefs_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(prefs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def default_mod_source_dir() -> pathlib.Path:
+    """
+    DE: Liefert den Standard-Quellordner für Mod-ZIPs (gespeichert oder ~/Downloads).
+    EN: Return the default source folder for mod ZIPs (saved preference or ~/Downloads).
+    """
+    saved = load_mod_prefs().get("mod_source_dir", "").strip()
+    if saved:
+        return pathlib.Path(saved).expanduser().resolve()
+    return (pathlib.Path.home() / "Downloads").resolve()
+
+
+def resolve_mods_root(
+    game_dir: pathlib.Path,
+    explicit_mods_dir: Optional[pathlib.Path] = None,
+    use_saved_prefs: bool = True,
+) -> pathlib.Path:
+    """
+    DE: Löst den Mod-Bibliothek-/Backup-Ordner auf (explizit > gespeichert > <game_dir>/.ares35-mods).
+        Verhindert, dass library/backups/registry direkt im Spiel-Hauptordner landen.
+    EN: Resolve the mod library/backup directory (explicit > saved > <game_dir>/.ares35-mods).
+        Prevents spilling library/backups/registry directly into the game root folder.
+    """
+    g_res = game_dir.expanduser().resolve()
+    if explicit_mods_dir is not None:
+        cand = explicit_mods_dir.expanduser().resolve()
+    elif use_saved_prefs:
+        saved = load_mod_prefs().get("mods_dir", "").strip()
+        if not saved:
+            return g_res / MODS_DIR_NAME
+        cand = pathlib.Path(saved).expanduser().resolve()
+    else:
+        return g_res / MODS_DIR_NAME
+
+    if cand == g_res:
+        return g_res / MODS_DIR_NAME
+    return cand
+
+
+def has_mods_storage_data(mods_root: pathlib.Path) -> bool:
+    """
+    DE: Prüft, ob in einem Mod-Speicherordner bereits Daten (registry.json, library, backups) liegen.
+    EN: Check whether a mods storage folder already contains registry.json, library, or backups.
+    """
+    root = mods_root.expanduser().resolve()
+    if (root / "registry.json").is_file():
+        return True
+    for sub in ("library", "backups"):
+        sub_p = root / sub
+        try:
+            if sub_p.is_dir() and any(sub_p.iterdir()):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def migrate_mods_storage(old_root: pathlib.Path, new_root: pathlib.Path) -> None:
+    """
+    DE: Verschiebt bestehende Mod-Bibliothek, Backups und registry.json sicher an einen neuen Ort
+        (funktioniert auch dateisystem-übergreifend).
+    EN: Safely move an existing mod library, backups, and registry.json to a new storage location
+        (works across different filesystems/mounts).
+    """
+    src = old_root.expanduser().resolve()
+    dst = new_root.expanduser().resolve()
+    if src == dst:
+        return
+
+    for sub in ("library", "backups"):
+        sub_src = src / sub
+        if sub_src.exists():
+            try:
+                dst.relative_to(sub_src)
+                raise ValueError(f"Target folder cannot be inside {sub_src}")
+            except ValueError as exc:
+                if "cannot be inside" in str(exc):
+                    raise
+
+    dst.mkdir(parents=True, exist_ok=True)
+    for sub in ("library", "backups"):
+        sub_src = src / sub
+        sub_dst = dst / sub
+        if sub_src.is_dir():
+            shutil.copytree(sub_src, sub_dst, dirs_exist_ok=True)
+
+    reg_src = src / "registry.json"
+    reg_dst = dst / "registry.json"
+    if reg_src.is_file():
+        shutil.copy2(reg_src, reg_dst)
+
+    # Remove source copies only after copy succeeded
+    for sub in ("library", "backups"):
+        sub_src = src / sub
+        if sub_src.is_dir():
+            shutil.rmtree(sub_src)
+    if reg_src.is_file():
+        reg_src.unlink(missing_ok=True)
+    try:
+        if src.is_dir() and not any(src.iterdir()):
+            src.rmdir()
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
 # Mod Manager Core Engine
 # ---------------------------------------------------------------------------
 
@@ -249,10 +416,31 @@ class ManualAddonInfo:
     melder_info: Dict[str, str] = field(default_factory=dict)
 
 
+def create_mod_manager(
+    game_dir: pathlib.Path,
+    mods_dir: Optional[pathlib.Path] = None,
+) -> "ModManager":
+    """
+    DE: Erzeugt einen ModManager unter Berücksichtigung gespeicherter Speicherort-Einstellungen.
+    EN: Create a ModManager respecting saved mods storage preferences when mods_dir is omitted.
+    """
+    eff_mods_root = resolve_mods_root(game_dir, explicit_mods_dir=mods_dir, use_saved_prefs=True)
+    return ModManager(game_dir, mods_root=eff_mods_root)
+
+
 class ModManager:
-    def __init__(self, game_dir: pathlib.Path) -> None:
+    def __init__(
+        self,
+        game_dir: pathlib.Path,
+        mods_root: Optional[pathlib.Path] = None,
+    ) -> None:
         self.game_dir = game_dir.expanduser().resolve()
-        self.mods_root = self.game_dir / MODS_DIR_NAME
+        if mods_root is not None:
+            self.mods_root = resolve_mods_root(
+                self.game_dir, explicit_mods_dir=mods_root, use_saved_prefs=False
+            )
+        else:
+            self.mods_root = self.game_dir / MODS_DIR_NAME
         self.library_dir = self.mods_root / "library"
         self.backups_dir = self.mods_root / "backups"
         self.registry_path = self.mods_root / "registry.json"
@@ -890,6 +1078,28 @@ headerbar.a35-header {
     border-bottom: 1px solid #243447;
     padding: 8px 14px;
 }
+.a35-paths-panel {
+    background-color: #111922;
+    border-bottom: 1px solid #243447;
+    padding: 10px 14px;
+}
+.a35-path-label {
+    color: #b7c6d8;
+    font-size: 12px;
+    font-weight: 600;
+}
+entry.a35-path-entry {
+    background-color: #0b1016;
+    color: #e6edf3;
+    border: 1px solid #2b3e54;
+    border-radius: 6px;
+    padding: 4px 8px;
+    min-height: 28px;
+    font-size: 12px;
+}
+entry.a35-path-entry:focus {
+    border-color: #4b8bbe;
+}
 .a35-conflict-banner {
     background-color: #3a1d1d;
     color: #ffb4b4;
@@ -967,6 +1177,8 @@ def open_mods_window(
     application=None,
     parent=None,
     on_change: Optional[Callable[[int], None]] = None,
+    mods_dir: Optional[pathlib.Path] = None,
+    mod_source_dir: Optional[pathlib.Path] = None,
 ):
     """
     DE: Erstellt und öffnet das native GTK-4-Mod-Manager-Fenster (eigenständig oder aus ares35-linux.py).
@@ -985,7 +1197,13 @@ def open_mods_window(
             display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
 
-    mgr = ModManager(game_dir)
+    eff_mods_dir = resolve_mods_root(game_dir, explicit_mods_dir=mods_dir, use_saved_prefs=True)
+    mgr = ModManager(game_dir, mods_root=eff_mods_dir)
+    active_zips_dir = (
+        mod_source_dir.expanduser().resolve()
+        if mod_source_dir is not None
+        else default_mod_source_dir()
+    )
 
     if application is not None:
         win = Gtk.ApplicationWindow(application=application)
@@ -993,7 +1211,7 @@ def open_mods_window(
         win = Gtk.Window()
     win.add_css_class("a35-mods-win")
     win.set_title("ARES-35 Mod Manager")
-    win.set_default_size(940, 620)
+    win.set_default_size(960, 680)
     if parent is not None:
         win.set_transient_for(parent)
 
@@ -1002,6 +1220,7 @@ def open_mods_window(
         "selected_id": None,
         "manual_map": {},
         "suppress_toggle": False,
+        "syncing_paths": False,
     }
 
     # --- HeaderBar ---
@@ -1023,14 +1242,54 @@ def open_mods_window(
     btn_folder.set_tooltip_text("Open system/gui/components/MainUI/Addons in file manager")
     header.pack_end(btn_folder)
 
-    btn_dir = Gtk.Button(label="Game Folder…")
-    btn_dir.set_tooltip_text("Select a different ARES-35 game folder")
-    header.pack_end(btn_dir)
-
     win.set_titlebar(header)
 
     # --- Main Layout ---
     root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+    # Directory selectors (Mods Storage & Mod ZIPs Folder; Game Folder comes from Setup GUI / --dir)
+    # DE: Verzeichnis-Auswahl (Mod-Speicherort & Mod-ZIP-Ordner; Spielordner kommt aus Setup-GUI / --dir)
+    paths_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    paths_box.add_css_class("a35-paths-panel")
+
+    paths_grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+
+    lbl_mods_dir = Gtk.Label(label="Mods Storage:", xalign=0.0)
+    lbl_mods_dir.add_css_class("a35-path-label")
+    entry_mods_dir = Gtk.Entry(hexpand=True)
+    entry_mods_dir.add_css_class("a35-path-entry")
+    entry_mods_dir.set_tooltip_text(
+        "Storage location for imported mods, backups & registry.json "
+        "(default: <game_dir>/.ares35-mods; press Enter or click Browse…)"
+    )
+    btn_mods_browse = Gtk.Button(label="Browse…")
+    btn_mods_browse.set_tooltip_text("Select storage location for mod library & backups")
+    btn_mods_reset = Gtk.Button(label="Reset")
+    btn_mods_reset.set_tooltip_text("Reset Mods Storage back to <game_dir>/.ares35-mods")
+    paths_grid.attach(lbl_mods_dir, 0, 0, 1, 1)
+    paths_grid.attach(entry_mods_dir, 1, 0, 1, 1)
+    paths_grid.attach(btn_mods_browse, 2, 0, 1, 1)
+    paths_grid.attach(btn_mods_reset, 3, 0, 1, 1)
+
+    lbl_zips_dir = Gtk.Label(label="Mod ZIPs Folder:", xalign=0.0)
+    lbl_zips_dir.add_css_class("a35-path-label")
+    entry_zips_dir = Gtk.Entry(hexpand=True)
+    entry_zips_dir.add_css_class("a35-path-entry")
+    entry_zips_dir.set_tooltip_text(
+        "Default folder opened by '+ Add Mod(s)' when picking .zip archives "
+        "(default: ~/Downloads; press Enter or click Browse…)"
+    )
+    btn_zips_browse = Gtk.Button(label="Browse…")
+    btn_zips_browse.set_tooltip_text("Select default folder for Mod ZIP archives")
+    btn_zips_reset = Gtk.Button(label="Reset")
+    btn_zips_reset.set_tooltip_text("Reset Mod ZIPs Folder back to ~/Downloads")
+    paths_grid.attach(lbl_zips_dir, 0, 1, 1, 1)
+    paths_grid.attach(entry_zips_dir, 1, 1, 1, 1)
+    paths_grid.attach(btn_zips_browse, 2, 1, 1, 1)
+    paths_grid.attach(btn_zips_reset, 3, 1, 1, 1)
+
+    paths_box.append(paths_grid)
+    root_box.append(paths_box)
 
     # Status banner
     banner_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -1307,10 +1566,23 @@ def open_mods_window(
         exp.set_child(flbl)
         detail_box.append(exp)
 
+    def _sync_path_entries() -> None:
+        state["syncing_paths"] = True
+        try:
+            entry_mods_dir.set_text(str(mgr.mods_root))
+            entry_zips_dir.set_text(str(active_zips_dir))
+            default_mods_p = (mgr.game_dir / MODS_DIR_NAME).resolve()
+            default_zips_p = (pathlib.Path.home() / "Downloads").resolve()
+            btn_mods_reset.set_sensitive(mgr.mods_root.resolve() != default_mods_p)
+            btn_zips_reset.set_sensitive(active_zips_dir.resolve() != default_zips_p)
+        finally:
+            state["syncing_paths"] = False
+
     def refresh_all() -> None:
         mgr.load()
         manuals = mgr.scan_manual_addons()
         state["manual_map"] = {m.folder_name: m for m in manuals}
+        _sync_path_entries()
 
         # Banner
         valid_tag = "" if mgr.is_valid_game_dir() else "  [⚠ no system/ folder found]"
@@ -1456,8 +1728,103 @@ def open_mods_window(
 
     listbox.connect("row-selected", _on_row_selected)
 
-    # --- HeaderBar Button Callbacks ---
+    # --- Path Switching Helpers & Button Callbacks ---
+    def _finish_mods_dir_switch(new_mods_root: pathlib.Path, persist_custom: bool) -> None:
+        nonlocal mgr
+        if persist_custom:
+            save_mod_prefs(mods_dir=new_mods_root)
+        else:
+            save_mod_prefs(clear_mods_dir=True)
+        mgr = ModManager(mgr.game_dir, mods_root=new_mods_root)
+        state["selected_kind"] = None
+        state["selected_id"] = None
+        set_feedback(f"Mods storage: {mgr.mods_root}")
+        refresh_all()
+        _notify_change()
+
+    def _apply_mods_dir(raw_dir: pathlib.Path, persist_custom: bool = True) -> None:
+        resolved_target = resolve_mods_root(
+            mgr.game_dir, explicit_mods_dir=raw_dir, use_saved_prefs=False
+        )
+        old_root = mgr.mods_root.resolve()
+        if resolved_target == old_root:
+            _finish_mods_dir_switch(resolved_target, persist_custom)
+            return
+
+        need_migrate_prompt = (
+            has_mods_storage_data(old_root)
+            and not (resolved_target / "registry.json").is_file()
+        )
+        if need_migrate_prompt and hasattr(Gtk, "AlertDialog"):
+            alert = Gtk.AlertDialog()
+            alert.set_message("Move existing mod library & backups?")
+            alert.set_detail(
+                f"Existing mod files were found in:\n{old_root}\n\n"
+                f"Move them to the new storage folder?\n{resolved_target}"
+            )
+            alert.set_buttons(["Move Mods", "Switch Without Moving", "Cancel"])
+            alert.set_default_button(0)
+            alert.set_cancel_button(2)
+
+            def _on_choice(dlg, res) -> None:
+                try:
+                    idx = dlg.choose_finish(res)
+                except Exception:
+                    _sync_path_entries()
+                    return
+                if idx == 0:
+                    try:
+                        migrate_mods_storage(old_root, resolved_target)
+                    except Exception as exc:
+                        set_feedback(f"Migration failed: {exc}")
+                        _sync_path_entries()
+                        return
+                    _finish_mods_dir_switch(resolved_target, persist_custom)
+                elif idx == 1:
+                    _finish_mods_dir_switch(resolved_target, persist_custom)
+                else:
+                    _sync_path_entries()
+
+            alert.choose(win, None, _on_choice)
+            return
+
+        if need_migrate_prompt:
+            try:
+                migrate_mods_storage(old_root, resolved_target)
+            except Exception as exc:
+                set_feedback(f"Migration failed: {exc}")
+                _sync_path_entries()
+                return
+
+        _finish_mods_dir_switch(resolved_target, persist_custom)
+
+    def _apply_zips_dir(new_dir: pathlib.Path, persist_custom: bool = True) -> None:
+        nonlocal active_zips_dir
+        resolved_zips = new_dir.expanduser().resolve()
+        if not resolved_zips.is_dir():
+            set_feedback(f"Mod ZIPs folder does not exist: {resolved_zips}")
+            _sync_path_entries()
+            return
+        active_zips_dir = resolved_zips
+        if persist_custom:
+            save_mod_prefs(mod_source_dir=active_zips_dir)
+        else:
+            save_mod_prefs(clear_mod_source_dir=True)
+        set_feedback(f"Mod ZIPs folder: {active_zips_dir}")
+        _sync_path_entries()
+
     def _on_add_clicked(_btn) -> None:
+        nonlocal active_zips_dir
+        # DE: Falls ein gültiger Pfad manuell eingetippt wurde, direkt übernehmen.
+        # EN: If the user typed a valid folder path in the entry, adopt & persist it first.
+        typed_zips = entry_zips_dir.get_text().strip()
+        if typed_zips:
+            typed_p = pathlib.Path(typed_zips).expanduser().resolve()
+            if typed_p.is_dir() and typed_p != active_zips_dir:
+                active_zips_dir = typed_p
+                save_mod_prefs(mod_source_dir=active_zips_dir)
+                _sync_path_entries()
+
         dialog = Gtk.FileDialog()
         dialog.set_title("Select Mod ZIP(s)")
         ff = Gtk.FileFilter()
@@ -1468,9 +1835,9 @@ def open_mods_window(
         filters.append(ff)
         dialog.set_filters(filters)
 
-        dl_dir = pathlib.Path.home() / "Downloads"
-        if dl_dir.is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(str(dl_dir)))
+        init_dir = active_zips_dir if active_zips_dir.is_dir() else (pathlib.Path.home() / "Downloads")
+        if init_dir.is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
 
         def _on_done(dlg, res) -> None:
             try:
@@ -1529,11 +1896,13 @@ def open_mods_window(
 
     btn_folder.connect("clicked", _on_folder_clicked)
 
-    def _on_dir_clicked(_btn) -> None:
+    def _pick_folder(title: str, initial: pathlib.Path, on_selected: Callable[[pathlib.Path], None]) -> None:
         dialog = Gtk.FileDialog()
-        dialog.set_title("Select ARES-35 Game Folder")
-        if mgr.game_dir.is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(str(mgr.game_dir)))
+        dialog.set_title(title)
+        if initial.is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(initial)))
+        elif initial.parent.is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(initial.parent)))
 
         def _on_done(dlg, res) -> None:
             try:
@@ -1541,24 +1910,58 @@ def open_mods_window(
             except Exception:
                 return
             if folder and folder.get_path():
-                nonlocal mgr
-                mgr = ModManager(pathlib.Path(folder.get_path()))
-                state["selected_kind"] = None
-                state["selected_id"] = None
-                set_feedback(f"Switched game folder: {mgr.game_dir}")
-                refresh_all()
-                _notify_change()
+                on_selected(pathlib.Path(folder.get_path()))
 
         dialog.select_folder(win, None, _on_done)
 
-    btn_dir.connect("clicked", _on_dir_clicked)
+    btn_mods_browse.connect(
+        "clicked",
+        lambda _b: _pick_folder(
+            "Select Mods Storage Folder",
+            mgr.mods_root,
+            lambda p: _apply_mods_dir(p, persist_custom=True),
+        ),
+    )
+    entry_mods_dir.connect(
+        "activate",
+        lambda e: _apply_mods_dir(pathlib.Path(e.get_text().strip()), persist_custom=True)
+        if e.get_text().strip()
+        else None,
+    )
+    btn_mods_reset.connect(
+        "clicked",
+        lambda _b: _apply_mods_dir(mgr.game_dir / MODS_DIR_NAME, persist_custom=False),
+    )
+
+    btn_zips_browse.connect(
+        "clicked",
+        lambda _b: _pick_folder(
+            "Select Default Mod ZIPs Folder",
+            active_zips_dir,
+            lambda p: _apply_zips_dir(p, persist_custom=True),
+        ),
+    )
+    entry_zips_dir.connect(
+        "activate",
+        lambda e: _apply_zips_dir(pathlib.Path(e.get_text().strip()), persist_custom=True)
+        if e.get_text().strip()
+        else None,
+    )
+    btn_zips_reset.connect(
+        "clicked",
+        lambda _b: _apply_zips_dir(pathlib.Path.home() / "Downloads", persist_custom=False),
+    )
 
     refresh_all()
     win.present()
     return win
 
 
-def run_mods_gui(game_dir: pathlib.Path) -> int:
+def run_mods_gui(
+    game_dir: pathlib.Path,
+    mods_dir: Optional[pathlib.Path] = None,
+    mod_source_dir: Optional[pathlib.Path] = None,
+) -> int:
     """
     DE: Startet den GTK-4-Mod-Manager als eigenständige Anwendung.
     EN: Run the GTK 4 Mod-Manager as a standalone application.
@@ -1574,7 +1977,12 @@ def run_mods_gui(game_dir: pathlib.Path) -> int:
     app = Gtk.Application(application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def _on_activate(application) -> None:
-        open_mods_window(game_dir, application=application)
+        open_mods_window(
+            game_dir,
+            application=application,
+            mods_dir=mods_dir,
+            mod_source_dir=mod_source_dir,
+        )
 
     app.connect("activate", _on_activate)
     return int(app.run([]))
@@ -1586,9 +1994,20 @@ def run_mods_gui(game_dir: pathlib.Path) -> int:
 
 def _detect_default_game_dir() -> pathlib.Path:
     """
-    DE: Versucht ARES35-Online automatisch zu finden, falls --dir nicht angegeben wurde.
-    EN: Try to find ARES35-Online automatically if --dir is not specified.
+    DE: Versucht ARES35-Online automatisch zu finden (Setup-GUI-Pfad zuerst, dann Kandidaten).
+    EN: Try to find ARES35-Online automatically (Setup GUI preference first, then candidates).
     """
+    setup_prefs = mod_prefs_path().parent / "setup-gui.json"
+    try:
+        if setup_prefs.is_file():
+            data = json.loads(setup_prefs.read_text(encoding="utf-8"))
+            saved = str(data.get("game_dir", "")).strip() if isinstance(data, dict) else ""
+            if saved:
+                saved_p = pathlib.Path(saved).expanduser()
+                if (saved_p / "system").is_dir():
+                    return saved_p.resolve()
+    except Exception:
+        pass
     candidates = [
         pathlib.Path.cwd(),
         pathlib.Path.cwd() / "ARES35-Online",
@@ -1604,8 +2023,9 @@ def _detect_default_game_dir() -> pathlib.Path:
 
 
 def _print_mod_list(mgr: ModManager) -> None:
-    print(f"Game folder: {mgr.game_dir}")
-    print(f"Addons     : {mgr.addons_dir}")
+    print(f"Game folder : {mgr.game_dir}")
+    print(f"Mods storage: {mgr.mods_root}")
+    print(f"Addons      : {mgr.addons_dir}")
     if not mgr.mods:
         print("No managed mods installed.")
     else:
@@ -1634,6 +2054,16 @@ def run_cli(argv: Optional[List[str]] = None, default_dir: Optional[pathlib.Path
         "--dir",
         default=str(default_dir) if default_dir is not None else None,
         help="Path to the ARES-35 game folder (e.g. /path/to/ARES35-Online)",
+    )
+    parser.add_argument(
+        "--mods-dir",
+        default=None,
+        help="Custom storage folder for mod library, backups & registry.json (default: <game_dir>/.ares35-mods)",
+    )
+    parser.add_argument(
+        "--zips-dir",
+        default=None,
+        help="Default folder for mod ZIP archives in GUI file picker (default: ~/Downloads)",
     )
     parser.add_argument(
         "--gui",
@@ -1667,11 +2097,13 @@ def run_cli(argv: Optional[List[str]] = None, default_dir: Optional[pathlib.Path
 
     args = parser.parse_args(argv)
     game_dir = pathlib.Path(args.dir).expanduser().resolve() if args.dir else _detect_default_game_dir()
+    explicit_mods = pathlib.Path(args.mods_dir).expanduser().resolve() if args.mods_dir else None
+    explicit_zips = pathlib.Path(args.zips_dir).expanduser().resolve() if args.zips_dir else None
 
     if args.gui:
-        return run_mods_gui(game_dir)
+        return run_mods_gui(game_dir, mods_dir=explicit_mods, mod_source_dir=explicit_zips)
 
-    mgr = ModManager(game_dir)
+    mgr = create_mod_manager(game_dir, mods_dir=explicit_mods)
 
     if args.action is None or args.action == "list":
         _print_mod_list(mgr)

@@ -1,6 +1,6 @@
-# ARES-35 Linux – Community Status Report (`v1.5.12`)
+# ARES-35 Linux – Community Status Report (`v1.5.13`)
 
-**Date:** 2026-12-28 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
+**Date:** 2026-12-31 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
 > [!NOTE]
 > All 7 tested Linux distributions are now **✅ confirmed working** – including Steam Deck (SteamOS), Arch Linux (KDE Plasma Wayland), and Pop!_OS 26.04 (COSMIC, multi-monitor).
@@ -21,8 +21,11 @@
 
 ---
 
-## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.12`)
+## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.13`)
 
+- **`v1.5.13` – Customizable Mods Storage & Mod ZIPs Folder in Mod Manager**
+  - The GTK 4 Mod Manager now lets you freely choose **Mods Storage** (default `<game_dir>/.ares35-mods`, including a migration prompt for existing mods/backups) and **Mod ZIPs Folder** (default `~/Downloads`), saved persistently in `~/.config/ares35-linux/mod-manager.json` (CLI: `--mods-dir`, `--zips-dir`).
+  - `ares35-linux.py` honors custom mod storage paths for update protection (`reapply`) and the launcher `MODS` badge; standalone Mod Manager runs fall back to the game folder saved in `setup-gui.json`.
 - **`v1.5.12` – Proactive `gamescope` & 32-Bit Audio Recommendations During Setup**
   - `check_gamescope_recommendation()` & `check_32bit_audio_libs()` now appear proactively when opening the Setup GUI (GTK 4 / Tkinter), during `configure-hardware`, and during `install` – not only at game launch.
   - `SetupController.default_runner_install_target()` consistently targets `wine-11.23-staging` on COSMIC Wayland (Pop!_OS).
@@ -47,4 +50,4 @@
 - **Full Documentation:** Step-by-step guide with real GUI screenshots & troubleshooting flowchart in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md) / `ARES35-Linux-Setup-Guide-EN.pdf`.
 
 > [!TIP]
-> **Update to `v1.5.12`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.
+> **Update to `v1.5.13`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.

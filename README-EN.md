@@ -179,9 +179,11 @@ With the built-in **ARES-35 Linux Mod Manager** ([mod-manager/ares35-mods.py](./
   python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" add ~/Downloads/Cartographer.zip
   python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" list
   python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" guide cartographer
+  # Optional custom Mods Storage & Mod ZIPs Folder:
+  python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --gui
   ```
 
-Highlights: lossless enable/disable via `<dir>/.ares35-mods/`, automatic original-file backups & conflict detection, update protection after `install`/verify, built-in Quick Guide viewer, and detection of manually installed addons. The `mod-manager/` subfolder can also be shared and run completely standalone (see [mod-manager/README-EN.md](./mod-manager/README-EN.md)).
+Highlights: lossless enable/disable via `<dir>/.ares35-mods/` by default (**Mods Storage** and **Mod ZIPs Folder** (`~/Downloads`) can be freely chosen right inside the Mod Manager and are saved in `~/.config/ares35-linux/mod-manager.json`, including a migration prompt), automatic original-file backups & conflict detection, update protection after `install`/verify, built-in Quick Guide viewer, and detection of manually installed addons. The game directory is taken from the Setup GUI (`--dir` / `setup-gui.json`). The `mod-manager/` subfolder can also be shared and run completely standalone (see [mod-manager/README-EN.md](./mod-manager/README-EN.md)).
 
 ---
 
