@@ -1,5 +1,5 @@
 ================================================================================
-ARES-35 Linux Installer – Kurzanleitung / Quickstart (DE, Stand: v1.5.14)
+ARES-35 Linux Installer – Kurzanleitung / Quickstart (DE, Stand: v1.5.15)
 ================================================================================
 
 Getestete Distributionen (alle 7 bestätigt):
@@ -20,8 +20,9 @@ Kurz beachten:
 - Voraussetzungen: Python 3, winetricks (auf SteamOS: Protontricks-Flatpak)
   und 32-Bit-Vulkan-Treiber (AMD: RADV i686/lib32/:i386, NVIDIA: 32-Bit-Libs).
 - Plattform-Hinweise (werden ab v1.5.12 bereits im Setup-Log angezeigt!):
-  * Arch Linux (KDE Plasma Wayland): X11-Fokus-Fix (N/N) greift automatisch;
-    bei Bedarf `sudo pacman -S lib32-libxi` und `install-runner --staging`.
+  * Arch Linux & Bazzite (KDE Plasma Wayland): X11-Fokus-Fix (N/N) greift automatisch;
+    bei Bedarf `lib32-libxi` (Arch) / `libXi.i686` (Fedora/Bazzite) und `install-runner --staging`.
+    Auf Bazzite/Dual-Monitor bei Bedarf zusätzlich `--gamescope` nutzen.
   * Pop!_OS / COSMIC Wayland (Multi-Monitor): Auto-Gamescope & Fokus-Fix (N/N);
     bei Bedarf `sudo apt install gamescope libpulse0:i386 libasound2-plugins:i386`.
   * Steam Deck (SteamOS): Gaming Mode mit libXi.so.6, gamescope-explorer,
@@ -70,7 +71,7 @@ Nützliche CLI-Befehle:
 
 
 ================================================================================
-ARES-35 Linux Installer – Quick Guide (EN, as of v1.5.14)
+ARES-35 Linux Installer – Quick Guide (EN, as of v1.5.15)
 ================================================================================
 
 Tested Distributions (all 7 confirmed working):
@@ -91,8 +92,9 @@ Keep in mind:
 - Prerequisites: Python 3, winetricks (SteamOS: Protontricks Flatpak), and
   32-bit Vulkan drivers (AMD: 32-bit RADV, NVIDIA: 32-bit libs).
 - Platform hints (shown proactively in the Setup GUI log since v1.5.12!):
-  * Arch Linux (KDE Plasma Wayland): X11 focus fix (N/N) applies automatically;
-    if needed install `sudo pacman -S lib32-libxi` and `install-runner --staging`.
+  * Arch Linux & Bazzite (KDE Plasma Wayland): X11 focus fix (N/N) applies automatically;
+    if needed install `lib32-libxi` (Arch) / `libXi.i686` (Fedora/Bazzite) and `install-runner --staging`.
+    On Bazzite multi-monitor setups, try `--gamescope` if needed.
   * Pop!_OS / COSMIC Wayland (multi-monitor): auto-Gamescope & focus fix (N/N);
     if needed install `sudo apt install gamescope libpulse0:i386 libasound2-plugins:i386`.
   * Steam Deck (SteamOS): Gaming Mode with libXi.so.6, gamescope-explorer,

@@ -1,4 +1,4 @@
-# ARES-35 Linux – Community Status Report (`v1.5.14`)
+# ARES-35 Linux – Community Status Report (`v1.5.15`)
 
 **Date:** 2027-01-01 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
@@ -13,7 +13,7 @@
 |---|---|---|
 | **Ubuntu** | ✅ Working | Confirmed running by community members; **`v1.5.6`** adds automatic detection for multiarch 32-bit Vulkan ICDs (AMD/Intel/NVIDIA). |
 | **Debian** | ✅ Working | Confirmed running by community members; **`v1.5.6`** detects `libvulkan_radeon.so` / `libvulkan_intel.so` in `/usr/lib/i386-linux-gnu/`. |
-| **Bazzite** | ✅ Working | Confirmed running by community members (desktop & hybrid GPUs, `Wine-Proton (Kron4ek) Latest` + `DXVK v2.6.2`). |
+| **Bazzite** | ✅ Working | Community-confirmed (desktop & hybrid GPUs). **`v1.5.15`** adds the automatic X11 focus fix (`UseTakeFocus="N"` / `GrabFullscreen="N"`) & staging hint (`wine-11.23-staging`) on **KDE Plasma Wayland**, plus a warning for nested `drive_c` install paths. |
 | **Fedora** | ✅ Working | Confirmed running by community members. |
 | **SteamOS (Steam Deck)** | ✅ Working | Confirmed working in **Gaming Mode @ `60 FPS`** (DXVK `v2.6.2`). **`v1.5.8`** includes `wine-11.23-staging`, 32-bit `libXi.so.6` (`XInput2 2.2` / Raw Input for camera look), `gamescope-explorer`, `[focus-helper]` (`STEAM + X`), forced `d3d9=n`, and `UseTakeFocus="N"` / `GrabFullscreen="N"`. |
 | **Arch Linux (KDE Plasma Wayland)** | ✅ Working | Confirmed with **`v1.5.9+`**: automatic X11 focus fix (`UseTakeFocus="N"` / `GrabFullscreen="N"`), cross-distro 32-bit `libXi.so.6` check (`lib32-libxi`), & `install-runner --staging` (`wine-11.23-staging`). |
@@ -21,7 +21,11 @@
 
 ---
 
-## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.14`)
+## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.15`)
+
+- **`v1.5.15` – Bazzite KDE Wayland Focus Fix & Nested `drive_c` Path Warning**
+  - `should_apply_x11_focus_fix()` now also triggers automatically on **Bazzite + KDE Plasma Wayland** (`UseTakeFocus="N"` / `GrabFullscreen="N"` + hint to switch to `install-runner --staging` / `wine-11.23-staging` when running `Wine-Proton`).
+  - Added non-blocking `check_nested_wine_prefix_path()` warning when the game folder is placed inside another Wine prefix's `drive_c` directory.
 
 - **`v1.5.14` – Customizable Addons Target Folder (e.g. `~/Documents/Firefall/Addons`) & Symlink Support**
   - The GTK 4 Mod Manager and CLI (`--addons-dir`) now let you freely choose the **Addons Folder** (e.g. `~/Documents/Firefall/Addons` in your home directory, which Firefall loads ahead of `system/gui/components/MainUI/Addons/`), saved persistently in `~/.config/ares35-linux/mod-manager.json` (including a migration prompt for active UI addons).
@@ -53,4 +57,4 @@
 - **Full Documentation:** Step-by-step guide with real GUI screenshots & troubleshooting flowchart in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md) / `ARES35-Linux-Setup-Guide-EN.pdf`.
 
 > [!TIP]
-> **Update to `v1.5.14`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.
+> **Update to `v1.5.15`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.

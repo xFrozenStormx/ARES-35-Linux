@@ -1,13 +1,13 @@
-# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.14`)
+# ARES-35 Linux – Vollständige Setup-Übersicht & Fehlerhilfe (Stand: `v1.5.15`)
 
 Diese Übersicht führt Schritt für Schritt durch die Einrichtung von **ARES-35 (Firefall Open Beta `v0.7.1688`)** unter **Desktop-Linux** und **Steam Deck / SteamOS** – inklusive echter GUI-Ansichten, Ablauf- & Fehlerdiagrammen, häufigen Problemen und dem verifizierten Steam-Deck-Setup.
 
 > [!NOTE]
 > Die englische Version findest du in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md).  
 > Alle Befehle und Screenshots sind ohne persönliche Pfade oder E-Mail-Adressen erstellt.  
-> **Aktueller Stand:** Release **`v1.5.14`** (01.01.2027) – frei wählbarer **Addons Folder** (z. B. `~/Documents/Firefall/Addons` & Symlink-Unterstützung), frei wählbarer Mod-Speicherort & Mod-ZIP-Ordner (`v1.5.13`), proaktive `gamescope`- & 32-Bit-Audio-Empfehlungen im Setup (`v1.5.12`), automatische COSMIC-/Pop!_OS-Erkennung (`v1.5.11`), AMD-PCI-Filter-Fix (`v1.5.10`) & Arch/KDE-Wayland-Fix (`v1.5.9`).
+> **Aktueller Stand:** Release **`v1.5.15`** (01.01.2027) – automatischer X11-Fokus-Fix (`N/N`) & Staging-Hinweis auf **Bazzite (KDE Plasma Wayland)** + Warnung bei verschachteltem `drive_c`-Pfad, frei wählbarer **Addons Folder** (`v1.5.14`), Mod-Speicherort & Mod-ZIP-Ordner (`v1.5.13`), proaktive `gamescope`- & 32-Bit-Audio-Empfehlungen (`v1.5.12`), automatische COSMIC-/Pop!_OS-Erkennung (`v1.5.11`), AMD-PCI-Filter-Fix (`v1.5.10`) & Arch/KDE-Wayland-Fix (`v1.5.9`).
 
-### Aktueller Community-Status (`v1.5.14`, Stand: 01.01.2027)
+### Aktueller Community-Status (`v1.5.15`, Stand: 01.01.2027)
 
 | Distribution / Plattform | Status | Hinweis |
 |---|---|---|

@@ -1,13 +1,13 @@
-# ARES-35 Linux – Complete Setup Guide & Troubleshooting (as of `v1.5.14`)
+# ARES-35 Linux – Complete Setup Guide & Troubleshooting (as of `v1.5.15`)
 
 This guide walks step by step through setting up **ARES-35 (Firefall Open Beta `v0.7.1688`)** on **Desktop Linux** and **Steam Deck / SteamOS** – including real GUI screenshots, workflow & troubleshooting diagrams, common errors, and the verified Steam Deck setup.
 
 > [!NOTE]
 > The German version is available in [`SETUP-GUIDE-DE.md`](SETUP-GUIDE-DE.md).  
 > All commands and screenshots are sanitized without personal paths or email addresses.  
-> **Current state:** Release **`v1.5.14`** (2027-01-01) – customizable **Addons Folder** (e.g. `~/Documents/Firefall/Addons` & symlink support), customizable **Mods Storage** & **Mod ZIPs Folder** (`v1.5.13`), proactive `gamescope` & 32-bit audio recommendations during setup (`v1.5.12`), automatic COSMIC/Pop!_OS detection (`v1.5.11`), AMD PCI filter fix (`v1.5.10`) & Arch/KDE Wayland fix (`v1.5.9`).
+> **Current state:** Release **`v1.5.15`** (2027-01-01) – automatic X11 focus fix (`N/N`) & staging hint on **Bazzite (KDE Plasma Wayland)** + nested `drive_c` path warning, customizable **Addons Folder** (`v1.5.14`), **Mods Storage** & **Mod ZIPs Folder** (`v1.5.13`), proactive `gamescope` & 32-bit audio recommendations (`v1.5.12`), automatic COSMIC/Pop!_OS detection (`v1.5.11`), AMD PCI filter fix (`v1.5.10`) & Arch/KDE Wayland fix (`v1.5.9`).
 
-### Current Community Status (`v1.5.14`, as of 2027-01-01)
+### Current Community Status (`v1.5.15`, as of 2027-01-01)
 
 | Distribution / Platform | Status | Notes |
 |---|---|---|

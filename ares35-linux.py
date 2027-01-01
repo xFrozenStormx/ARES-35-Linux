@@ -111,7 +111,7 @@ DXVK_TARBALL_URL = "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/d
 
 # DE: Version & GitHub-Repository für den eingebauten 1-Klick-Selbst-Updater.
 # EN: Version & GitHub repository for the built-in 1-click self-updater.
-SCRIPT_VERSION = "1.5.14"
+SCRIPT_VERSION = "1.5.15"
 GITHUB_REPO = "xFrozenStormx/ARES-35-Linux"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_LATEST_ZIP_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/ARES35-Linux.zip"
@@ -2475,6 +2475,25 @@ def check_32bit_audio_libs(
     )
 
 
+def check_nested_wine_prefix_path(install_dir: pathlib.Path) -> Optional[str]:
+    """
+    DE: Warnt (nicht blockierend), wenn der Spielordner innerhalb eines Wine-Prefix-`drive_c`-Ordners
+        liegt (z. B. `~/Games/ARES-35/drive_c/Program Files (x86)/...`), da dies zu verschachtelten
+        Prefixen, doppelten Installationen und sehr langen Pfaden führt.
+    EN: Returns a non-blocking warning when the game folder is located inside a Wine prefix
+        `drive_c` directory (e.g. `~/Games/ARES-35/drive_c/Program Files (x86)/...`), which causes
+        nested prefixes, duplicate installs, and overly long paths.
+    """
+    parts_low = [p.lower() for p in install_dir.parts]
+    if "drive_c" in parts_low:
+        return (
+            f"WARNING / HINWEIS: Game folder '{install_dir}' is inside a Wine 'drive_c' directory. "
+            "Avoid nesting ARES35-Linux inside another Wine prefix – use a short standalone path like ~/ARES35-Online. "
+            "(Bitte nicht in einem anderen Wine-Prefix verschachteln, sondern kurz z. B. unter ~/ARES35-Online ablegen.)"
+        )
+    return None
+
+
 def should_apply_x11_focus_fix(
     *,
     env: Optional[Mapping[str, str]] = None,
@@ -2483,11 +2502,12 @@ def should_apply_x11_focus_fix(
 ) -> Tuple[bool, str]:
     """
     DE: Entscheidet, ob der Wine-X11-Driver-Fokus-Fix (UseTakeFocus="N", GrabFullscreen="N")
-        gesetzt werden soll. Aktiv auf Steam Deck, Arch + KDE Plasma Wayland sowie
-        COSMIC Wayland (z. B. Pop!_OS 26.04+). Per ARES35_X11_FOCUS_FIX=1/0 überschreibbar.
+        gesetzt werden soll. Aktiv auf Steam Deck, Arch + KDE Plasma Wayland,
+        Bazzite + KDE Plasma Wayland sowie COSMIC Wayland (z. B. Pop!_OS 26.04+).
+        Per ARES35_X11_FOCUS_FIX=1/0 überschreibbar.
     EN: Decides whether to apply the Wine X11 Driver focus fix (UseTakeFocus="N", GrabFullscreen="N").
-        Active on Steam Deck, Arch + KDE Plasma Wayland, and COSMIC Wayland (e.g. Pop!_OS 26.04+).
-        Explicitly overridable via ARES35_X11_FOCUS_FIX=1/0.
+        Active on Steam Deck, Arch + KDE Plasma Wayland, Bazzite + KDE Plasma Wayland,
+        and COSMIC Wayland (e.g. Pop!_OS 26.04+). Explicitly overridable via ARES35_X11_FOCUS_FIX=1/0.
     """
     active_env = os.environ if env is None else env
     override = str(active_env.get("ARES35_X11_FOCUS_FIX", "")).strip().lower()
@@ -2513,11 +2533,14 @@ def should_apply_x11_focus_fix(
     distro_id = os_rel.get("ID", "").lower()
     distro_like = os_rel.get("ID_LIKE", "").lower().split()
     is_arch = distro_id in ("arch", "endeavouros", "cachyos", "manjaro", "garuda", "artix") or "arch" in distro_like
+    is_bazzite = distro_id == "bazzite"
     is_wayland = bool(active_env.get("WAYLAND_DISPLAY")) or str(active_env.get("XDG_SESSION_TYPE", "")).strip().lower() == "wayland"
     desktop = f"{active_env.get('XDG_CURRENT_DESKTOP', '')} {active_env.get('DESKTOP_SESSION', '')}".lower()
     is_kde = "kde" in desktop or "plasma" in desktop
     if is_arch and is_wayland and is_kde:
         return True, "arch-kde-wayland"
+    if is_bazzite and is_wayland and is_kde:
+        return True, "bazzite-kde-wayland"
 
     return False, ""
 
@@ -3761,6 +3784,9 @@ def play_game(
         _status("IMPORTING CERTIFICATE INTO WINE...", "info")
         crc = install_cert_in_wine_registry(install_dir, prefix_dir, runner_path, runner_kind, env)
         print(f"Certificate import finished (code {crc}).")
+    nested_warn = check_nested_wine_prefix_path(install_dir)
+    if nested_warn:
+        print(nested_warn)
     win_root = to_wine_path(install_dir)
     if len(win_root) > 45:
         print(
@@ -4349,6 +4375,25 @@ def run_selftest(ps1_path: Optional[pathlib.Path]) -> None:
             dmi_dir=fake_dmi_desktop,
             os_release_path=fake_os_fedora,
         ) == (False, "")
+        fake_os_bazzite = td_path / "os-release-bazzite"
+        fake_os_bazzite.write_text("ID=bazzite\nID_LIKE=fedora\n", encoding="utf-8")
+        assert should_apply_x11_focus_fix(
+            env={"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_bazzite,
+        ) == (True, "bazzite-kde-wayland")
+        assert should_apply_x11_focus_fix(
+            env={"XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_bazzite,
+        ) == (False, "")
+        assert should_apply_x11_focus_fix(
+            env={"ARES35_X11_FOCUS_FIX": "0", "WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"},
+            dmi_dir=fake_dmi_desktop,
+            os_release_path=fake_os_bazzite,
+        ) == (False, "")
+        assert check_nested_wine_prefix_path(pathlib.Path("/home/test/Games/ARES-35/drive_c/Program Files (x86)/ARES35-Online")) is not None
+        assert check_nested_wine_prefix_path(pathlib.Path("/home/test/ARES35-Online")) is None
         assert should_apply_x11_focus_fix(
             env={"ARES35_X11_FOCUS_FIX": "1"},
             dmi_dir=fake_dmi_desktop,
