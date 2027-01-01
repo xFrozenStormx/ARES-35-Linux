@@ -173,8 +173,8 @@ def mod_prefs_path() -> pathlib.Path:
 
 def load_mod_prefs() -> Dict[str, str]:
     """
-    DE: Lädt gespeicherte Mod-Pfade (Mod-Speicherort, Mod-ZIP-Ordner).
-    EN: Load saved mod paths (mods storage folder, mod ZIPs folder).
+    DE: Lädt gespeicherte Mod-Pfade (Mod-Speicherort, Mod-ZIP-Ordner, Addons-Ordner).
+    EN: Load saved mod paths (mods storage folder, mod ZIPs folder, addons folder).
     """
     p = mod_prefs_path()
     try:
@@ -190,8 +190,10 @@ def load_mod_prefs() -> Dict[str, str]:
 def save_mod_prefs(
     mods_dir: Optional[pathlib.Path] = None,
     mod_source_dir: Optional[pathlib.Path] = None,
+    addons_dir: Optional[pathlib.Path] = None,
     clear_mods_dir: bool = False,
     clear_mod_source_dir: bool = False,
+    clear_addons_dir: bool = False,
 ) -> None:
     """
     DE: Speichert gewählte Mod-Verzeichnisse dauerhaft in mod-manager.json (atomar).
@@ -207,6 +209,10 @@ def save_mod_prefs(
         prefs.pop("mod_source_dir", None)
     elif mod_source_dir is not None:
         prefs["mod_source_dir"] = str(mod_source_dir.expanduser().resolve())
+    if clear_addons_dir:
+        prefs.pop("addons_dir", None)
+    elif addons_dir is not None:
+        prefs["addons_dir"] = str(addons_dir.expanduser().resolve())
 
     p = mod_prefs_path()
     try:
@@ -254,6 +260,27 @@ def resolve_mods_root(
     if cand == g_res:
         return g_res / MODS_DIR_NAME
     return cand
+
+
+def resolve_addons_dir(
+    game_dir: pathlib.Path,
+    explicit_addons_dir: Optional[pathlib.Path] = None,
+    use_saved_prefs: bool = True,
+) -> pathlib.Path:
+    """
+    DE: Löst den Addons-Zielordner auf (explizit > gespeichert > <game_dir>/system/gui/components/MainUI/Addons).
+        Unterstützt benutzerdefinierte Pfade (z. B. ~/Documents/Firefall/Addons) und Symlinks.
+    EN: Resolve the UI addons target directory (explicit > saved > <game_dir>/system/gui/components/MainUI/Addons).
+        Supports custom user-home paths (e.g. ~/Documents/Firefall/Addons) and symlinks.
+    """
+    g_res = game_dir.expanduser().resolve()
+    if explicit_addons_dir is not None:
+        return explicit_addons_dir.expanduser().resolve()
+    if use_saved_prefs:
+        saved = load_mod_prefs().get("addons_dir", "").strip()
+        if saved:
+            return pathlib.Path(saved).expanduser().resolve()
+    return (g_res / DEFAULT_ADDON_DEST).resolve()
 
 
 def has_mods_storage_data(mods_root: pathlib.Path) -> bool:
@@ -419,13 +446,15 @@ class ManualAddonInfo:
 def create_mod_manager(
     game_dir: pathlib.Path,
     mods_dir: Optional[pathlib.Path] = None,
+    addons_dir: Optional[pathlib.Path] = None,
 ) -> "ModManager":
     """
-    DE: Erzeugt einen ModManager unter Berücksichtigung gespeicherter Speicherort-Einstellungen.
-    EN: Create a ModManager respecting saved mods storage preferences when mods_dir is omitted.
+    DE: Erzeugt einen ModManager unter Berücksichtigung gespeicherter Speicherort- & Addons-Einstellungen.
+    EN: Create a ModManager respecting saved mods storage & addons folder preferences when omitted.
     """
     eff_mods_root = resolve_mods_root(game_dir, explicit_mods_dir=mods_dir, use_saved_prefs=True)
-    return ModManager(game_dir, mods_root=eff_mods_root)
+    eff_addons_dir = resolve_addons_dir(game_dir, explicit_addons_dir=addons_dir, use_saved_prefs=True)
+    return ModManager(game_dir, mods_root=eff_mods_root, addons_dir=eff_addons_dir)
 
 
 class ModManager:
@@ -433,6 +462,7 @@ class ModManager:
         self,
         game_dir: pathlib.Path,
         mods_root: Optional[pathlib.Path] = None,
+        addons_dir: Optional[pathlib.Path] = None,
     ) -> None:
         self.game_dir = game_dir.expanduser().resolve()
         if mods_root is not None:
@@ -444,7 +474,10 @@ class ModManager:
         self.library_dir = self.mods_root / "library"
         self.backups_dir = self.mods_root / "backups"
         self.registry_path = self.mods_root / "registry.json"
-        self.addons_dir = self.game_dir / DEFAULT_ADDON_DEST
+        if addons_dir is not None:
+            self.addons_dir = addons_dir.expanduser().resolve()
+        else:
+            self.addons_dir = (self.game_dir / DEFAULT_ADDON_DEST).resolve()
         self.mods: Dict[str, ModRecord] = {}
         self.backups: Dict[str, Dict[str, str]] = {}
         self.load()
@@ -490,9 +523,40 @@ class ModManager:
     def is_valid_game_dir(self) -> bool:
         return (self.game_dir / "system").is_dir()
 
+    def _addon_subpath(self, rel_target: str) -> Optional[str]:
+        """
+        DE: Liefert den Teilpfad unterhalb von DEFAULT_ADDON_DEST, falls rel_target ein UI-Addon ist.
+        EN: Return the relative subpath beneath DEFAULT_ADDON_DEST if rel_target targets the Addons folder.
+        """
+        norm = normalize_zip_path(rel_target)
+        prefix = DEFAULT_ADDON_DEST.lower() + "/"
+        if norm.lower().startswith(prefix):
+            sub = norm[len(prefix):]
+            if sub:
+                return sub
+        return None
+
     def _safe_game_target(self, rel_target: str) -> pathlib.Path:
+        """
+        DE: Löst einen Zielpfad sicher auf: UI-Addons (DEFAULT_ADDON_DEST/...) werden gegen self.addons_dir
+            geprüft (erlaubt z. B. ~/Documents/Firefall/Addons und Symlinks), alle übrigen Dateien gegen self.game_dir.
+        EN: Resolve a target path safely: UI addons (DEFAULT_ADDON_DEST/...) are rooted and confined inside
+            self.addons_dir (supporting e.g. ~/Documents/Firefall/Addons and symlinks), while all other
+            targets remain confined inside self.game_dir.
+        """
         if not is_safe_rel_path(rel_target):
             raise ValueError(f"Unsicherer Zielpfad: {rel_target}")
+        addon_sub = self._addon_subpath(rel_target)
+        if addon_sub is not None:
+            addons_base = self.addons_dir.resolve()
+            resolved = (addons_base / addon_sub).resolve()
+            try:
+                resolved.relative_to(addons_base)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Target path is outside the addons directory: {rel_target}"
+                ) from exc
+            return resolved
         resolved = (self.game_dir / rel_target).resolve()
         try:
             resolved.relative_to(self.game_dir)
@@ -610,19 +674,27 @@ class ModManager:
         self._cleanup_empty_parents(target_path.parent)
 
     def _cleanup_empty_parents(self, directory: pathlib.Path) -> None:
+        game_root = self.game_dir.resolve()
+        addons_root = self.addons_dir.resolve()
         stop_dirs = {
-            self.game_dir.resolve(),
-            (self.game_dir / "system").resolve(),
-            (self.game_dir / "system" / "gui").resolve(),
-            (self.game_dir / "system" / "gui" / "components").resolve(),
-            (self.game_dir / "system" / "gui" / "components" / "MainUI").resolve(),
-            self.addons_dir.resolve(),
+            game_root,
+            (game_root / "system").resolve(),
+            (game_root / "system" / "gui").resolve(),
+            (game_root / "system" / "gui" / "components").resolve(),
+            (game_root / "system" / "gui" / "components" / "MainUI").resolve(),
+            addons_root,
         }
         cur = directory.resolve()
         while cur not in stop_dirs:
-            try:
-                cur.relative_to(self.game_dir)
-            except ValueError:
+            in_allowed = False
+            for base in (addons_root, game_root):
+                try:
+                    cur.relative_to(base)
+                    in_allowed = True
+                    break
+                except ValueError:
+                    pass
+            if not in_allowed:
                 break
             if not cur.is_dir():
                 break
@@ -1179,6 +1251,7 @@ def open_mods_window(
     on_change: Optional[Callable[[int], None]] = None,
     mods_dir: Optional[pathlib.Path] = None,
     mod_source_dir: Optional[pathlib.Path] = None,
+    addons_dir: Optional[pathlib.Path] = None,
 ):
     """
     DE: Erstellt und öffnet das native GTK-4-Mod-Manager-Fenster (eigenständig oder aus ares35-linux.py).
@@ -1198,7 +1271,8 @@ def open_mods_window(
         )
 
     eff_mods_dir = resolve_mods_root(game_dir, explicit_mods_dir=mods_dir, use_saved_prefs=True)
-    mgr = ModManager(game_dir, mods_root=eff_mods_dir)
+    eff_addons_dir = resolve_addons_dir(game_dir, explicit_addons_dir=addons_dir, use_saved_prefs=True)
+    mgr = ModManager(game_dir, mods_root=eff_mods_dir, addons_dir=eff_addons_dir)
     active_zips_dir = (
         mod_source_dir.expanduser().resolve()
         if mod_source_dir is not None
@@ -1239,7 +1313,7 @@ def open_mods_window(
     header.pack_start(btn_scan)
 
     btn_folder = Gtk.Button(label="Addons Folder")
-    btn_folder.set_tooltip_text("Open system/gui/components/MainUI/Addons in file manager")
+    btn_folder.set_tooltip_text("Open active Addons folder in file manager")
     header.pack_end(btn_folder)
 
     win.set_titlebar(header)
@@ -1247,8 +1321,8 @@ def open_mods_window(
     # --- Main Layout ---
     root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
-    # Directory selectors (Mods Storage & Mod ZIPs Folder; Game Folder comes from Setup GUI / --dir)
-    # DE: Verzeichnis-Auswahl (Mod-Speicherort & Mod-ZIP-Ordner; Spielordner kommt aus Setup-GUI / --dir)
+    # Directory selectors (Mods Storage, Mod ZIPs Folder & Addons Folder; Game Folder comes from Setup GUI / --dir)
+    # DE: Verzeichnis-Auswahl (Mod-Speicherort, Mod-ZIP-Ordner & Addons-Zielordner; Spielordner aus Setup-GUI / --dir)
     paths_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     paths_box.add_css_class("a35-paths-panel")
 
@@ -1287,6 +1361,23 @@ def open_mods_window(
     paths_grid.attach(entry_zips_dir, 1, 1, 1, 1)
     paths_grid.attach(btn_zips_browse, 2, 1, 1, 1)
     paths_grid.attach(btn_zips_reset, 3, 1, 1, 1)
+
+    lbl_addons_dir = Gtk.Label(label="Addons Folder:", xalign=0.0)
+    lbl_addons_dir.add_css_class("a35-path-label")
+    entry_addons_dir = Gtk.Entry(hexpand=True)
+    entry_addons_dir.add_css_class("a35-path-entry")
+    entry_addons_dir.set_tooltip_text(
+        "Target folder where UI addons are installed (e.g. ~/Documents/Firefall/Addons; "
+        "default: <game_dir>/system/gui/components/MainUI/Addons; press Enter or click Browse…)"
+    )
+    btn_addons_browse = Gtk.Button(label="Browse…")
+    btn_addons_browse.set_tooltip_text("Select target folder for UI addons (e.g. ~/Documents/Firefall/Addons)")
+    btn_addons_reset = Gtk.Button(label="Reset")
+    btn_addons_reset.set_tooltip_text("Reset Addons Folder back to <game_dir>/system/gui/components/MainUI/Addons")
+    paths_grid.attach(lbl_addons_dir, 0, 2, 1, 1)
+    paths_grid.attach(entry_addons_dir, 1, 2, 1, 1)
+    paths_grid.attach(btn_addons_browse, 2, 2, 1, 1)
+    paths_grid.attach(btn_addons_reset, 3, 2, 1, 1)
 
     paths_box.append(paths_grid)
     root_box.append(paths_box)
@@ -1407,7 +1498,7 @@ def open_mods_window(
 
             meta = (
                 f"Status: Manually installed (unmanaged)\n"
-                f"Folder: {DEFAULT_ADDON_DEST}/{info.folder_name}\n"
+                f"Folder: {mgr.addons_dir / info.folder_name}\n"
                 f"Files: {info.file_count}"
             )
             if info.melder_info.get("AUTHOR"):
@@ -1468,7 +1559,11 @@ def open_mods_window(
             meta_lines.append(f"Author: {rec.author}")
         if rec.compatible:
             meta_lines.append(f"Compatible: {rec.compatible}")
-        meta_lines.append(f"Target: {rec.dest}" + (f"/{rec.addon_folder}" if rec.addon_folder else ""))
+        if rec.dest.lower() == DEFAULT_ADDON_DEST.lower() and mgr.addons_dir.resolve() != (mgr.game_dir / DEFAULT_ADDON_DEST).resolve():
+            target_display = str(mgr.addons_dir / rec.addon_folder) if rec.addon_folder else str(mgr.addons_dir)
+            meta_lines.append(f"Target: {target_display}")
+        else:
+            meta_lines.append(f"Target: {rec.dest}" + (f"/{rec.addon_folder}" if rec.addon_folder else ""))
         meta_lines.append(f"Files: {len(rec.files)}")
         if rec.source_zip:
             meta_lines.append(f"Source: {rec.source_zip}")
@@ -1571,10 +1666,16 @@ def open_mods_window(
         try:
             entry_mods_dir.set_text(str(mgr.mods_root))
             entry_zips_dir.set_text(str(active_zips_dir))
+            entry_addons_dir.set_text(str(mgr.addons_dir))
             default_mods_p = (mgr.game_dir / MODS_DIR_NAME).resolve()
             default_zips_p = (pathlib.Path.home() / "Downloads").resolve()
+            default_addons_p = (mgr.game_dir / DEFAULT_ADDON_DEST).resolve()
+            has_saved_addons = bool(load_mod_prefs().get("addons_dir", "").strip())
             btn_mods_reset.set_sensitive(mgr.mods_root.resolve() != default_mods_p)
             btn_zips_reset.set_sensitive(active_zips_dir.resolve() != default_zips_p)
+            btn_addons_reset.set_sensitive(
+                mgr.addons_dir.resolve() != default_addons_p or has_saved_addons
+            )
         finally:
             state["syncing_paths"] = False
 
@@ -1735,7 +1836,7 @@ def open_mods_window(
             save_mod_prefs(mods_dir=new_mods_root)
         else:
             save_mod_prefs(clear_mods_dir=True)
-        mgr = ModManager(mgr.game_dir, mods_root=new_mods_root)
+        mgr = ModManager(mgr.game_dir, mods_root=new_mods_root, addons_dir=mgr.addons_dir)
         state["selected_kind"] = None
         state["selected_id"] = None
         set_feedback(f"Mods storage: {mgr.mods_root}")
@@ -1812,6 +1913,86 @@ def open_mods_window(
             save_mod_prefs(clear_mod_source_dir=True)
         set_feedback(f"Mod ZIPs folder: {active_zips_dir}")
         _sync_path_entries()
+
+    def _finish_addons_dir_switch(
+        new_addons_dir: pathlib.Path,
+        persist_custom: bool,
+        reenable_ids: Optional[List[str]] = None,
+    ) -> None:
+        nonlocal mgr
+        if persist_custom:
+            save_mod_prefs(addons_dir=new_addons_dir)
+        else:
+            save_mod_prefs(clear_addons_dir=True)
+        mgr = ModManager(mgr.game_dir, mods_root=mgr.mods_root, addons_dir=new_addons_dir)
+        moved_count = 0
+        if reenable_ids:
+            for mid in reenable_ids:
+                if mid in mgr.mods:
+                    try:
+                        mgr.enable_mod(mid)
+                        moved_count += 1
+                    except Exception as exc:
+                        set_feedback(f"Addons folder switched, but failed to re-enable '{mid}': {exc}")
+                        refresh_all()
+                        _notify_change()
+                        return
+        if moved_count:
+            set_feedback(f"Addons folder: {mgr.addons_dir} ({moved_count} active addon(s) moved)")
+        else:
+            set_feedback(f"Addons folder: {mgr.addons_dir}")
+        refresh_all()
+        _notify_change()
+
+    def _apply_addons_dir(raw_dir: pathlib.Path, persist_custom: bool = True) -> None:
+        resolved_target = raw_dir.expanduser().resolve()
+        old_addons = mgr.addons_dir.resolve()
+        if resolved_target == old_addons:
+            _finish_addons_dir_switch(resolved_target, persist_custom)
+            return
+
+        enabled_addon_ids = [
+            mid
+            for mid, rec in sorted(mgr.mods.items())
+            if rec.enabled and rec.dest.lower() == DEFAULT_ADDON_DEST.lower()
+        ]
+        if enabled_addon_ids and hasattr(Gtk, "AlertDialog"):
+            alert = Gtk.AlertDialog()
+            alert.set_message("Move enabled addons to the new Addons folder?")
+            alert.set_detail(
+                f"{len(enabled_addon_ids)} enabled UI addon(s) are currently installed in:\n{old_addons}\n\n"
+                f"Remove them from the old folder and re-install them into:\n{resolved_target}"
+            )
+            alert.set_buttons(["Move Active Addons", "Switch Without Moving", "Cancel"])
+            alert.set_default_button(0)
+            alert.set_cancel_button(2)
+
+            def _on_choice(dlg, res) -> None:
+                try:
+                    idx = dlg.choose_finish(res)
+                except Exception:
+                    _sync_path_entries()
+                    return
+                if idx == 0:
+                    try:
+                        for mid in enabled_addon_ids:
+                            mgr.disable_mod(mid)
+                    except Exception as exc:
+                        set_feedback(f"Failed to disable old addons before switching: {exc}")
+                        _sync_path_entries()
+                        return
+                    _finish_addons_dir_switch(
+                        resolved_target, persist_custom, reenable_ids=enabled_addon_ids
+                    )
+                elif idx == 1:
+                    _finish_addons_dir_switch(resolved_target, persist_custom)
+                else:
+                    _sync_path_entries()
+
+            alert.choose(win, None, _on_choice)
+            return
+
+        _finish_addons_dir_switch(resolved_target, persist_custom)
 
     def _on_add_clicked(_btn) -> None:
         nonlocal active_zips_dir
@@ -1952,6 +2133,25 @@ def open_mods_window(
         lambda _b: _apply_zips_dir(pathlib.Path.home() / "Downloads", persist_custom=False),
     )
 
+    btn_addons_browse.connect(
+        "clicked",
+        lambda _b: _pick_folder(
+            "Select Target Addons Folder (e.g. ~/Documents/Firefall/Addons)",
+            mgr.addons_dir,
+            lambda p: _apply_addons_dir(p, persist_custom=True),
+        ),
+    )
+    entry_addons_dir.connect(
+        "activate",
+        lambda e: _apply_addons_dir(pathlib.Path(e.get_text().strip()), persist_custom=True)
+        if e.get_text().strip()
+        else None,
+    )
+    btn_addons_reset.connect(
+        "clicked",
+        lambda _b: _apply_addons_dir(mgr.game_dir / DEFAULT_ADDON_DEST, persist_custom=False),
+    )
+
     refresh_all()
     win.present()
     return win
@@ -1961,6 +2161,7 @@ def run_mods_gui(
     game_dir: pathlib.Path,
     mods_dir: Optional[pathlib.Path] = None,
     mod_source_dir: Optional[pathlib.Path] = None,
+    addons_dir: Optional[pathlib.Path] = None,
 ) -> int:
     """
     DE: Startet den GTK-4-Mod-Manager als eigenständige Anwendung.
@@ -1982,6 +2183,7 @@ def run_mods_gui(
             application=application,
             mods_dir=mods_dir,
             mod_source_dir=mod_source_dir,
+            addons_dir=addons_dir,
         )
 
     app.connect("activate", _on_activate)
@@ -2066,6 +2268,14 @@ def run_cli(argv: Optional[List[str]] = None, default_dir: Optional[pathlib.Path
         help="Default folder for mod ZIP archives in GUI file picker (default: ~/Downloads)",
     )
     parser.add_argument(
+        "--addons-dir",
+        default=None,
+        help=(
+            "Custom target folder for UI addons, e.g. ~/Documents/Firefall/Addons "
+            "(default: <game_dir>/system/gui/components/MainUI/Addons)"
+        ),
+    )
+    parser.add_argument(
         "--gui",
         action="store_true",
         help="Open the graphical GTK 4 Mod Manager UI",
@@ -2099,11 +2309,17 @@ def run_cli(argv: Optional[List[str]] = None, default_dir: Optional[pathlib.Path
     game_dir = pathlib.Path(args.dir).expanduser().resolve() if args.dir else _detect_default_game_dir()
     explicit_mods = pathlib.Path(args.mods_dir).expanduser().resolve() if args.mods_dir else None
     explicit_zips = pathlib.Path(args.zips_dir).expanduser().resolve() if args.zips_dir else None
+    explicit_addons = pathlib.Path(args.addons_dir).expanduser().resolve() if args.addons_dir else None
 
     if args.gui:
-        return run_mods_gui(game_dir, mods_dir=explicit_mods, mod_source_dir=explicit_zips)
+        return run_mods_gui(
+            game_dir,
+            mods_dir=explicit_mods,
+            mod_source_dir=explicit_zips,
+            addons_dir=explicit_addons,
+        )
 
-    mgr = create_mod_manager(game_dir, mods_dir=explicit_mods)
+    mgr = create_mod_manager(game_dir, mods_dir=explicit_mods, addons_dir=explicit_addons)
 
     if args.action is None or args.action == "list":
         _print_mod_list(mgr)

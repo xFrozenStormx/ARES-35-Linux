@@ -1,13 +1,13 @@
-# ARES-35 Linux – Complete Setup Guide & Troubleshooting (as of `v1.5.13`)
+# ARES-35 Linux – Complete Setup Guide & Troubleshooting (as of `v1.5.14`)
 
 This guide walks step by step through setting up **ARES-35 (Firefall Open Beta `v0.7.1688`)** on **Desktop Linux** and **Steam Deck / SteamOS** – including real GUI screenshots, workflow & troubleshooting diagrams, common errors, and the verified Steam Deck setup.
 
 > [!NOTE]
 > The German version is available in [`SETUP-GUIDE-DE.md`](SETUP-GUIDE-DE.md).  
 > All commands and screenshots are sanitized without personal paths or email addresses.  
-> **Current state:** Release **`v1.5.13`** (2026-12-31) – customizable **Mods Storage** & **Mod ZIPs Folder** inside the Mod Manager, proactive `gamescope` & 32-bit audio recommendations during setup (`v1.5.12`), automatic COSMIC/Pop!_OS detection (`v1.5.11`), AMD PCI filter fix (`v1.5.10`) & Arch/KDE Wayland fix (`v1.5.9`).
+> **Current state:** Release **`v1.5.14`** (2027-01-01) – customizable **Addons Folder** (e.g. `~/Documents/Firefall/Addons` & symlink support), customizable **Mods Storage** & **Mod ZIPs Folder** (`v1.5.13`), proactive `gamescope` & 32-bit audio recommendations during setup (`v1.5.12`), automatic COSMIC/Pop!_OS detection (`v1.5.11`), AMD PCI filter fix (`v1.5.10`) & Arch/KDE Wayland fix (`v1.5.9`).
 
-### Current Community Status (`v1.5.13`, as of 2026-12-31)
+### Current Community Status (`v1.5.14`, as of 2027-01-01)
 
 | Distribution / Platform | Status | Notes |
 |---|---|---|
@@ -87,7 +87,7 @@ On Desktop Linux, the original ARES-35 Launcher opens via **WebKitGTK 6.0** (on 
 
 ![Native ARES-35 Linux Mod Manager](images/mod-manager.png)
 
-- **Lossless library & customizable folders:** Stores `.zip` archives in `<game-dir>/.ares35-mods/` by default for clean enable/disable without losing files. Both **Mods Storage** (`--mods-dir`, including a migration prompt for existing mods) and **Mod ZIPs Folder** (`--zips-dir`, default `~/Downloads`) can be freely chosen right inside the Mod Manager and are saved in `~/.config/ares35-linux/mod-manager.json` (the game folder is inherited from the Setup GUI / `--dir`).
+- **Lossless library & customizable folders:** Stores `.zip` archives in `<game-dir>/.ares35-mods/` by default for clean enable/disable without losing files. **Mods Storage** (`--mods-dir`, including a migration prompt), **Mod ZIPs Folder** (`--zips-dir`, default `~/Downloads`), and **Addons Folder** (`--addons-dir`, default `<game-dir>/system/gui/components/MainUI/Addons`, e.g. `~/Documents/Firefall/Addons` in your home directory, including symlink support) can all be freely chosen right inside the Mod Manager and are saved in `~/.config/ares35-linux/mod-manager.json` (the game folder is inherited from the Setup GUI / `--dir`).
 - **Auto-detection:** Handles `melder_info.ini`, folder-based and flat archives, Windows backslashes, and `Quick Guide.txt` / `README.txt`.
 - **Update protection:** `ares35-linux.py` automatically re-applies active mods after `install`/`update` (`reapply`).
 - **Adopt manual addons:** Click **Scan** or run `python3 ares35-linux.py mods --dir <game-dir> scan --adopt`.

@@ -13,7 +13,7 @@ Kann **eigenständig** (nur dieser Ordner `mod-manager/`) oder direkt integriert
   - Unterstützt sowohl Ordner-Archive (z. B. `Cartographer.zip`, `DeployableHelper.zip`, `Medic!.zip`) als auch flache Archive ohne Unterordner (z. B. `PrintLink1.0.5.zip`)
   - Normalisiert Windows-Backslashes (z. B. `HammerData.zip`) automatisch
   - Speichert beiliegende `Quick Guide.txt` / `README.txt` sauber in der Bibliothek (statt lose im `Addons`-Ordner) und zeigt sie direkt in der GUI an
-- **Verlustfreies Aktivieren / Deaktivieren:** Alle importierten Mods bleiben standardmäßig in `<spielordner>/.ares35-mods/library/` gespeichert. Sowohl der **Mod-Speicherort (`Mods Storage`)** als auch der Standard-**Mod-ZIPs-Ordner (`Mod ZIPs Folder`, Standard `~/Downloads`)** lassen sich direkt im Mod-Manager (oder per `--mods-dir` / `--zips-dir`) frei wählen und werden dauerhaft unter `~/.config/ares35-linux/mod-manager.json` gespeichert (inkl. Umzugsassistent für bestehende Mods).
+- **Verlustfreies Aktivieren / Deaktivieren & freie Ordnerwahl:** Alle importierten Mods bleiben standardmäßig in `<spielordner>/.ares35-mods/library/` gespeichert. Sowohl der **Mod-Speicherort (`Mods Storage`)**, der Standard-**Mod-ZIPs-Ordner (`Mod ZIPs Folder`, Standard `~/Downloads`)** als auch der **Addons-Zielordner (`Addons Folder`, Standard `<spielordner>/system/gui/components/MainUI/Addons`, z. B. `~/Documents/Firefall/Addons` im Home-Verzeichnis inkl. Symlink-Unterstützung)** lassen sich direkt im Mod-Manager (oder per `--mods-dir` / `--zips-dir` / `--addons-dir`) frei wählen und werden dauerhaft unter `~/.config/ares35-linux/mod-manager.json` gespeichert (inkl. Umzugsassistent für bestehende Mods/aktive Addons).
 - **Backup & Konflikt-Schutz:** Überschreibt eine Mod eine bestehende Originaldatei unter `system/`, wird diese automatisch gesichert und beim Deaktivieren/Entfernen wiederhergestellt. Dateikonflikte zwischen aktiven Mods werden sofort erkannt und angezeigt.
 - **Update-Schutz:** Nach Spiel-Updates / Verify prüft `reapply` (bzw. der Button **„Scannen“**), ob aktivierte Mods noch vollständig sind, aktualisiert ggf. gesicherte Originaldateien und stellt aktive Mods wieder her.
 - **Erkennung manueller Addons:** Bereits manuell in `system/gui/components/MainUI/Addons/` abgelegte Ordner werden erkannt und können per Klick in den Mod-Manager übernommen werden.
@@ -37,8 +37,8 @@ python3 ares35-mods.py --dir "$HOME/ARES35-Online" --gui
 
 ### Kommandozeile (CLI)
 ```bash
-# Optional: eigenen Mod-Speicherort & Mod-ZIP-Ordner angeben
-python3 ares35-mods.py --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --gui
+# Optional: eigenen Mod-Speicherort, Mod-ZIP-Ordner & Addons-Zielordner (z. B. im Home-Ordner) angeben
+python3 ares35-mods.py --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --addons-dir "$HOME/Documents/Firefall/Addons" --gui
 
 # Alle installierten & manuellen Mods anzeigen
 python3 ares35-mods.py --dir "$HOME/ARES35-Online" list

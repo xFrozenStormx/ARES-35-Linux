@@ -179,11 +179,11 @@ python3 ares35-linux.py play --dir "$HOME/ARES35-Online"
   python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" add ~/Downloads/Cartographer.zip
   python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" list
   python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" guide cartographer
-  # Optional eigener Mod-Speicherort & Mod-ZIP-Ordner:
-  python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --gui
+  # Optional eigener Mod-Speicherort, Mod-ZIP-Ordner & Addons-Zielordner (z. B. im Home-Verzeichnis):
+  python3 ares35-linux.py mods --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --addons-dir "$HOME/Documents/Firefall/Addons" --gui
   ```
 
-Funktionen im Überblick: verlustfreies Aktivieren/Deaktivieren über `<dir>/.ares35-mods/` (standardmäßig; **Mods Storage** und **Mod ZIPs Folder** (`~/Downloads`) sind im Mod-Manager frei wählbar und werden in `~/.config/ares35-linux/mod-manager.json` gespeichert, inkl. Umzugsassistent), automatisches Backup & Konflikt-Erkennung, automatischer Update-Schutz nach `install`/Verify, Quick-Guide-Anzeige sowie Erkennung manuell installierter Addons. Das Spielverzeichnis wird aus der Setup-GUI (`--dir` / `setup-gui.json`) übernommen. Der Unterordner `mod-manager/` kann auch komplett eigenständig geteilt und ausgeführt werden (Details in [mod-manager/README-DE.md](./mod-manager/README-DE.md)).
+Funktionen im Überblick: verlustfreies Aktivieren/Deaktivieren über `<dir>/.ares35-mods/` (standardmäßig; **Mods Storage**, **Mod ZIPs Folder** (`~/Downloads`) und **Addons Folder** (z. B. `~/Documents/Firefall/Addons` statt `<dir>/system/gui/components/MainUI/Addons`, inkl. Symlink-Unterstützung) sind im Mod-Manager frei wählbar und werden in `~/.config/ares35-linux/mod-manager.json` gespeichert, inkl. Umzugsassistent), automatisches Backup & Konflikt-Erkennung, automatischer Update-Schutz nach `install`/Verify, Quick-Guide-Anzeige sowie Erkennung manuell installierter Addons. Das Spielverzeichnis wird aus der Setup-GUI (`--dir` / `setup-gui.json`) übernommen. Der Unterordner `mod-manager/` kann auch komplett eigenständig geteilt und ausgeführt werden (Details in [mod-manager/README-DE.md](./mod-manager/README-DE.md)).
 
 ---
 

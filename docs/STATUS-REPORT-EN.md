@@ -1,6 +1,6 @@
-# ARES-35 Linux – Community Status Report (`v1.5.13`)
+# ARES-35 Linux – Community Status Report (`v1.5.14`)
 
-**Date:** 2026-12-31 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
+**Date:** 2027-01-01 | **Project:** ARES-35 Linux (Firefall Open Beta `v0.7.1688`)
 
 > [!NOTE]
 > All 7 tested Linux distributions are now **✅ confirmed working** – including Steam Deck (SteamOS), Arch Linux (KDE Plasma Wayland), and Pop!_OS 26.04 (COSMIC, multi-monitor).
@@ -21,8 +21,11 @@
 
 ---
 
-## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.13`)
+## 2. Summary of Recent Releases (`v1.5.4` – `v1.5.14`)
 
+- **`v1.5.14` – Customizable Addons Target Folder (e.g. `~/Documents/Firefall/Addons`) & Symlink Support**
+  - The GTK 4 Mod Manager and CLI (`--addons-dir`) now let you freely choose the **Addons Folder** (e.g. `~/Documents/Firefall/Addons` in your home directory, which Firefall loads ahead of `system/gui/components/MainUI/Addons/`), saved persistently in `~/.config/ares35-linux/mod-manager.json` (including a migration prompt for active UI addons).
+  - `_safe_game_target()` confines UI addon targets cleanly inside the active `addons_dir` (also supporting symlinks pointing outside the game directory) while keeping path-traversal (`..`) and symlink-escape protection intact.
 - **`v1.5.13` – Customizable Mods Storage & Mod ZIPs Folder in Mod Manager**
   - The GTK 4 Mod Manager now lets you freely choose **Mods Storage** (default `<game_dir>/.ares35-mods`, including a migration prompt for existing mods/backups) and **Mod ZIPs Folder** (default `~/Downloads`), saved persistently in `~/.config/ares35-linux/mod-manager.json` (CLI: `--mods-dir`, `--zips-dir`).
   - `ares35-linux.py` honors custom mod storage paths for update protection (`reapply`) and the launcher `MODS` badge; standalone Mod Manager runs fall back to the game folder saved in `setup-gui.json`.
@@ -50,4 +53,4 @@
 - **Full Documentation:** Step-by-step guide with real GUI screenshots & troubleshooting flowchart in [`SETUP-GUIDE-EN.md`](SETUP-GUIDE-EN.md) / `ARES35-Linux-Setup-Guide-EN.pdf`.
 
 > [!TIP]
-> **Update to `v1.5.13`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.
+> **Update to `v1.5.14`:** Click **Check Updates** in the Setup GUI or run `python3 ares35-linux.py self-update`. Game files, prefix, `ares35-local.json`, and mods remain untouched.

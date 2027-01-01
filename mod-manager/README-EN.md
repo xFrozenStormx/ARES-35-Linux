@@ -13,7 +13,7 @@ Can be downloaded and run **standalone** (just this `mod-manager/` folder) or us
   - Supports both folder-wrapped archives (e.g. `Cartographer.zip`, `DeployableHelper.zip`, `Medic!.zip`) and flat archives without a subfolder (e.g. `PrintLink1.0.5.zip`)
   - Automatically normalizes Windows backslashes (e.g. `HammerData.zip`)
   - Keeps root `Quick Guide.txt` / `README.txt` files cleanly in the library (instead of dumping them loose into `Addons/`) and renders them right inside the GUI
-- **Lossless Enable / Disable:** Imported mods stay archived in `<game_dir>/.ares35-mods/library/` by default. Both **Mods Storage** and the default **Mod ZIPs Folder** (default `~/Downloads`) can be freely chosen right inside the Mod Manager GUI (or via `--mods-dir` / `--zips-dir`) and are saved persistently in `~/.config/ares35-linux/mod-manager.json` (including a migration prompt when moving existing mods).
+- **Lossless Enable / Disable & Customizable Folders:** Imported mods stay archived in `<game_dir>/.ares35-mods/library/` by default. **Mods Storage**, default **Mod ZIPs Folder** (default `~/Downloads`), and **Addons Folder** (default `<game_dir>/system/gui/components/MainUI/Addons`, e.g. `~/Documents/Firefall/Addons` in your home directory, including symlink support) can all be freely chosen right inside the Mod Manager GUI (or via `--mods-dir` / `--zips-dir` / `--addons-dir`) and are saved persistently in `~/.config/ares35-linux/mod-manager.json` (including migration prompts for existing mods/active addons).
 - **Backup & Conflict Protection:** Any original game file under `system/` overwritten by a mod is backed up automatically and restored on disable/remove. File conflicts between enabled mods are highlighted immediately.
 - **Update Protection:** After a game update/verify, `reapply` (or the **Scan** button) checks enabled mods, refreshes backups if official files changed, and restores active mods cleanly.
 - **Manual Addon Detection:** Detects addons already dropped manually into `system/gui/components/MainUI/Addons/` and lets you adopt them into the manager in one click.
@@ -37,8 +37,8 @@ python3 ares35-mods.py --dir "$HOME/ARES35-Online" --gui
 
 ### Command Line (CLI)
 ```bash
-# Optional: use custom Mods Storage & Mod ZIPs Folder
-python3 ares35-mods.py --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --gui
+# Optional: use custom Mods Storage, Mod ZIPs Folder & Addons Folder (e.g. in your home directory)
+python3 ares35-mods.py --dir "$HOME/ARES35-Online" --mods-dir "$HOME/ARES35-Mods" --zips-dir "$HOME/Mods" --addons-dir "$HOME/Documents/Firefall/Addons" --gui
 
 # List all managed & manual mods
 python3 ares35-mods.py --dir "$HOME/ARES35-Online" list

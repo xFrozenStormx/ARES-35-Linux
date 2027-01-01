@@ -1,5 +1,5 @@
 ================================================================================
-ARES-35 Linux Installer – Kurzanleitung / Quickstart (DE, Stand: v1.5.13)
+ARES-35 Linux Installer – Kurzanleitung / Quickstart (DE, Stand: v1.5.14)
 ================================================================================
 
 Getestete Distributionen (alle 7 bestätigt):
@@ -54,8 +54,9 @@ Was die Buttons machen:
 - Mod-Manager:
   Öffnet den nativen Linux-Mod-Manager (ohne Wine/.NET). Auch direkt im
   Launcher-Fenster über den Button "MODS (N)" erreichbar. Mods Storage
-  (Standard <dir>/.ares35-mods) und Mod ZIPs Folder (Standard ~/Downloads)
-  sind direkt im Mod-Manager frei wählbar (~/.config/ares35-linux/mod-manager.json).
+  (Standard <dir>/.ares35-mods), Mod ZIPs Folder (Standard ~/Downloads) und
+  Addons Folder (z. B. ~/Documents/Firefall/Addons, inkl. Symlinks) sind direkt
+  im Mod-Manager frei wählbar (~/.config/ares35-linux/mod-manager.json).
 - ARES-35 starten:
   Startet den originalen ARES-35 Launcher (--gui; auf SteamOS automatisch
   im Browser-App-Mode) zum Spielen.
@@ -69,7 +70,7 @@ Nützliche CLI-Befehle:
 
 
 ================================================================================
-ARES-35 Linux Installer – Quick Guide (EN, as of v1.5.13)
+ARES-35 Linux Installer – Quick Guide (EN, as of v1.5.14)
 ================================================================================
 
 Tested Distributions (all 7 confirmed working):
@@ -124,8 +125,9 @@ What each button does:
 - Mod Manager:
   Opens the native Linux Mod Manager (no Wine/.NET needed). Also reachable
   directly from the launcher window via the "MODS (N)" button. Mods Storage
-  (default <dir>/.ares35-mods) and Mod ZIPs Folder (default ~/Downloads) can
-  be freely chosen right inside the Mod Manager (~/.config/ares35-linux/mod-manager.json).
+  (default <dir>/.ares35-mods), Mod ZIPs Folder (default ~/Downloads), and
+  Addons Folder (e.g. ~/Documents/Firefall/Addons, incl. symlinks) can be
+  freely chosen right inside the Mod Manager (~/.config/ares35-linux/mod-manager.json).
 - Launch ARES-35:
   Opens the original ARES-35 Launcher (--gui; browser app-mode fallback on
   SteamOS) to play.
